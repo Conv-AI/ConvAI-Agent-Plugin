@@ -1,0 +1,376 @@
+"""Connect a Windows Codex session to the selected UE 5.8 editor."""
+import argparse
+from contextlib import closing, contextmanager, nullcontext
+import ctypes
+from ctypes import wintypes
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+PLUGINS = ("ConvAI", "ModelContextProtocol", "AllToolsets")
+LOOPBACK = "127.0.0.1"
+SKILL = "/ConvAI/Skills/ConvaiQuickStart.ConvaiQuickStart_C"
+ASSET = "Convai-UE5.8.zip"
+RELEASE = "https://github.com/Conv-AI/Convai-UnrealEngine-SDK-V4/releases/download/4.0.0-beta.34/"
+DIGEST = "4c9da63550173b7c48fbd9a41eaa0e0cbf0776aefa0a157c23f2b2d147437cd3"
+
+
+def powershell(code):
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                             "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(); " + code],
+                            check=True, capture_output=True, encoding="utf-8")
+    return result.stdout.strip()
+
+
+@contextmanager
+def setup_lock(project):
+    """Serialize setup of one project across concurrent local chats."""
+    key = hashlib.sha256(os.path.normcase(str(project)).encode()).hexdigest()
+    kernel = ctypes.windll.kernel32
+    create_mutex = kernel.CreateMutexW
+    create_mutex.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    create_mutex.restype = wintypes.HANDLE
+    handle = create_mutex(None, False, "Local\\ConvaiUnrealSetup_" + key)
+    if not handle:
+        raise ctypes.WinError()
+    handle = wintypes.HANDLE(handle)
+    try:
+        if kernel.WaitForSingleObject(handle, 0) not in (0, 0x80):
+            raise ValueError("Setup for this project is already running. Wait for it, then check status.")
+        try:
+            yield
+        finally:
+            kernel.ReleaseMutex(handle)
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def argv(command):
+    split = ctypes.windll.shell32.CommandLineToArgvW
+    split.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+    split.restype = ctypes.POINTER(wintypes.LPWSTR)
+    count = ctypes.c_int()
+    ptr = split(command, ctypes.byref(count))
+    if not ptr:
+        raise RuntimeError("Cannot read editor arguments.")
+    try:
+        return list(ptr[:count.value])
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.cast(ptr, ctypes.c_void_p))
+
+
+def editors():
+    data = powershell("ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process "
+                      "-Filter \"Name='UnrealEditor.exe' OR Name='UnrealEditor-Cmd.exe'\" "
+                      "| Select-Object ProcessId,CommandLine)")
+    instances = []
+    for row in json.loads(data):
+        if not row["CommandLine"]:
+            raise RuntimeError("Cannot verify a running editor's project. Request process inspection access.")
+        args = argv(row["CommandLine"])
+        if any(a.lower() in ("-game", "-server") or a.lower().startswith("-run=") for a in args):
+            continue
+        project = next((Path(a) for a in args if a.lower().endswith(".uproject")), None)
+        if project is None or not project.is_absolute():
+            instances.append({"pid": row["ProcessId"], "project": None})
+        else:
+            instance = {"pid": row["ProcessId"], "project": str(project.resolve())}
+            for arg in args:
+                match = re.fullmatch(r"-ModelContextProtocolPort=(\d+)", arg, re.I)
+                if match and 0 < int(match[1]) <= 65535:
+                    instance["launchPort"] = int(match[1])
+            instances.append(instance)
+    return instances
+
+
+def register_engine(association):
+    import winreg
+
+    if association == "5.8":
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\EpicGames\Unreal Engine\5.8") as key:
+            return Path(winreg.QueryValueEx(key, "InstalledDirectory")[0])
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\Epic Games\Unreal Engine\Builds") as key:
+        return Path(winreg.QueryValueEx(key, association)[0])
+
+
+def selected_engine(project, override):
+    desc = json.loads(project.read_text(encoding="utf-8-sig"))
+    association = desc.get("EngineAssociation", "")
+    if re.fullmatch(r"\d+\.\d+", association) and association != "5.8":
+        raise ValueError("This project targets UE " + association + ". Preserve its engine association.")
+    root = Path(override) if override else register_engine(association)
+    version = json.loads((root / "Engine/Build/Build.version").read_text(encoding="utf-8-sig"))
+    exe = root / "Engine/Binaries/Win64/UnrealEditor.exe"
+    if (version["MajorVersion"], version["MinorVersion"]) != (5, 8) or not exe.is_file():
+        raise ValueError("Select an installed Windows UE 5.8 editor.")
+    return root, exe
+
+
+def sdk(project, engine):
+    for directory in (project.parent / "Plugins", engine / "Engine/Plugins"):
+        if directory.exists():
+            for parent, dirs, files in os.walk(directory):
+                if any(f.lower() == "convai.uplugin" for f in files):
+                    return Path(parent)
+                if any(f.lower().endswith(".uplugin") for f in files):
+                    dirs.clear()
+                dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("Intermediate", "Binaries", "Saved")]
+    return None
+
+
+def create(project):
+    if project.exists() or (project.parent.exists() and any(project.parent.iterdir())):
+        raise ValueError("Choose an empty destination or select the existing .uproject.")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", project.stem):
+        raise ValueError("Use letters, digits and underscores for the Unreal project name.")
+    project.parent.mkdir(parents=True, exist_ok=True)
+    with project.open("x", encoding="utf-8") as out:
+        json.dump({"FileVersion": 3, "EngineAssociation": "5.8",
+                   "Plugins": [{"Name": name, "Enabled": True} for name in PLUGINS]}, out, indent=2)
+    return {"created": str(project)}
+
+
+def install(project):
+    plugins = project.parent / "Plugins"
+    plugins.mkdir(exist_ok=True)
+    dest = plugins / "ConvAI"
+    if dest.exists():
+        raise ValueError("Existing project plugin requires review before upgrade.")
+    with tempfile.TemporaryDirectory(dir=plugins, prefix=".convai-install-") as staging:
+        staging = Path(staging)
+        archive = staging / ASSET
+        with urllib.request.urlopen(RELEASE + ASSET, timeout=90) as src, archive.open("xb") as out:
+            digest = hashlib.sha256()
+            for block in iter(lambda: src.read(1024 * 1024), b""):
+                digest.update(block)
+                out.write(block)
+        if digest.hexdigest() != DIGEST:
+            raise ValueError("SDK archive digest mismatch.")
+        payload = staging / "payload"
+        with zipfile.ZipFile(archive) as package:
+            descriptors = [PurePosixPath(n) for n in package.namelist() if PurePosixPath(n).name.lower() == "convai.uplugin"]
+            if len(descriptors) != 1:
+                raise ValueError("Unexpected release archive layout.")
+            root = descriptors[0].parent
+            for info in package.infolist():
+                path = PurePosixPath(info.filename)
+                if not path.is_relative_to(root) or info.is_dir():
+                    continue
+                relative = path.relative_to(root)
+                target = (payload / relative).resolve()
+                if not target.is_relative_to(payload) or any(":" in part or "\\" in part for part in relative.parts):
+                    raise ValueError("Invalid SDK archive path.")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with package.open(info) as src, target.open("xb") as out:
+                    shutil.copyfileobj(src, out)
+        if not (payload / "Content/Skills/ConvaiQuickStart.uasset").is_file():
+            raise ValueError("SDK archive has no QuickStart.")
+        payload.rename(dest)
+    return {"installed": str(dest), "release": "4.0.0-beta.34"}
+
+
+def addresses(pid):
+    data = powershell("ConvertTo-Json -Compress -InputObject @(Get-NetTCPConnection -State Listen "
+                      "| Where-Object {$_.OwningProcess -eq " + str(int(pid)) +
+                      " -and $_.LocalAddress -eq [Net.IPAddress]::Loopback.IPAddressToString} "
+                      "| Select-Object -ExpandProperty LocalPort)")
+    return set(json.loads(data))
+
+
+def ports(project):
+    log = project.parent / "Saved/Logs" / (project.stem + ".log")
+    if log.is_file():
+        with log.open("rb") as src:
+            candidates = [int(match[1]) for line in src
+                          if (match := re.search(rb"Starting MCP server on port (\d+)", line))]
+        return list(dict.fromkeys(reversed(candidates)))
+    return []
+
+
+class Mcp:
+    def __init__(self, port):
+        self.port = port
+        self.headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        self.seq = 0
+        hello = self.rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                                        "clientInfo": {"name": "convai-unreal-setup", "version": "1"}})
+        self.headers["MCP-Protocol-Version"] = hello["protocolVersion"]
+        self.rpc("notifications/initialized", {}, notify=True)
+
+    def rpc(self, method, params, notify=False):
+        self.seq += 1
+        data = {"jsonrpc": "2.0", "method": method, "params": params}
+        if not notify:
+            data["id"] = self.seq
+        conn = http.client.HTTPConnection(LOOPBACK, self.port, timeout=30)
+        try:
+            conn.request("POST", "/mcp", json.dumps(data), self.headers)
+            response = conn.getresponse()
+            if response.status not in (200, 202, 204):
+                raise ConnectionError(f"MCP HTTP {response.status}")
+            session = response.getheader("Mcp-Session-Id")
+            if session:
+                self.headers["Mcp-Session-Id"] = session
+            raw = response.read().decode("utf-8")
+            if notify:
+                return None
+            if not raw.lstrip().startswith("{"):
+                raw = next((line[5:].strip() for line in raw.splitlines() if line.startswith("data:")), "")
+            result = json.loads(raw)
+            if result.get("id") != self.seq or "error" in result:
+                raise ValueError("Editor rejected MCP request: " + str(result.get("error", "ID mismatch")))
+            return result["result"]
+        finally:
+            conn.close()
+
+    def tool(self, name, arguments):
+        result = self.rpc("tools/call", {"name": name, "arguments": arguments})
+        if result.get("isError"):
+            raise ValueError(str(result.get("content")))
+        return result["content"]
+
+    def quick_start(self):
+        catalog = self.rpc("tools/list", {})["tools"]
+        names = {tool["name"] for tool in catalog}
+        params = {"skillPaths": [SKILL]}
+        if "call_tool" in names:
+            result = self.tool("call_tool", {"toolset_name": "ToolsetRegistry.AgentSkillToolset",
+                                             "tool_name": "GetSkills", "arguments": params})
+        else:
+            readers = [name for name in names if name.lower().endswith("getskills") and "agentskill" in name.lower()]
+            if len(readers) != 1:
+                return None
+            result = self.tool(readers[0], params)
+        for entry in result:
+            if entry.get("type") == "text":
+                skill = json.loads(entry["text"]).get("returnValue", {}).get(SKILL, {})
+                if skill.get("instructions"):
+                    return skill["instructions"]
+        return None
+
+    def close(self):
+        if "Mcp-Session-Id" not in self.headers:
+            return
+        conn = http.client.HTTPConnection(LOOPBACK, self.port, timeout=3)
+        try:
+            conn.request("DELETE", "/mcp", headers=self.headers)
+            conn.getresponse().read()
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            conn.close()
+
+
+def chosen(project):
+    rows = editors()
+    matches = [r for r in rows if r["project"] and Path(r["project"]) == project]
+    if len(matches) > 1:
+        raise ValueError("Multiple editor processes opened this project. Resolve the duplicate first.")
+    if not matches and any(r["project"] is None for r in rows):
+        raise ValueError("An editor has an unresolved project. Identify it before launching another instance.")
+    return matches[0] if matches else None
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind((LOOPBACK, 0))
+        return sock.getsockname()[1]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("list", "create", "install-sdk", "status", "connect", "call"))
+    parser.add_argument("project", nargs="?")
+    parser.add_argument("tool", nargs="?")
+    parser.add_argument("--engine")
+    args = parser.parse_args()
+    if args.action == "list":
+        return editors()
+    if not args.project or Path(args.project).suffix.lower() != ".uproject":
+        raise ValueError("Pass the selected .uproject path.")
+    project = Path(args.project).resolve()
+    with setup_lock(project) if args.action in ("connect", "install-sdk", "create") else nullcontext():
+        return run_project(args, project)
+
+
+def run_project(args, project):
+    if args.action == "create":
+        return create(project)
+    engine, exe = selected_engine(project, args.engine)
+    editor = chosen(project)
+    pid = editor["pid"] if editor else None
+    installed = sdk(project, engine)
+    skill = bool(installed and (installed / "Content/Skills/ConvaiQuickStart.uasset").is_file())
+    if args.action == "status":
+        return {"project": str(project), "engine": str(engine), "pid": pid, "sdk": str(installed) if installed else None, "quickStartAsset": skill}
+    if args.action == "install-sdk":
+        if skill:
+            return {"reused": str(installed)}
+        if installed or pid:
+            raise ValueError("Review the existing SDK or let the user close the selected editor before installation.")
+        return install(project)
+    if not skill:
+        raise ValueError("Install a compatible Convai SDK containing ConvaiQuickStart before connecting.")
+    launched = None
+    if not pid:
+        if args.action != "connect":
+            raise ValueError("Selected project is closed. Connect first.")
+        port = free_port()
+        launched = subprocess.Popen([str(exe), str(project), "-EnablePlugins=" + ",".join(PLUGINS),
+                                     "-ModelContextProtocolStartServer", f"-ModelContextProtocolPort={port}"],
+                                    cwd=project.parent)
+        pid = launched.pid
+    deadline = time.monotonic() + (180 if launched else 0)
+    while True:
+        if launched and launched.poll() is not None:
+            raise ValueError("Editor exited during startup. Inspect the selected project's startup log.")
+        candidates = [port] if launched else ports(project)
+        if editor and editor.get("launchPort") and editor["launchPort"] not in candidates:
+            candidates.append(editor["launchPort"])
+        owned = addresses(pid) if candidates else set()
+        for candidate in candidates:
+            if candidate not in owned:
+                continue
+            try:
+                client = Mcp(candidate)
+            except (OSError, ValueError, KeyError, http.client.HTTPException):
+                continue
+            with closing(client):
+                if args.action == "call":
+                    if not args.tool:
+                        raise ValueError("Specify a tool from the selected editor's catalog.")
+                    params = json.load(sys.stdin) if not sys.stdin.isatty() and args.tool != "list_toolsets" else {}
+                    return client.tool(args.tool, params)
+                try:
+                    instructions = client.quick_start()
+                except (KeyError, ValueError):
+                    if not launched:
+                        raise
+                    continue
+                if instructions:
+                    return {"project": str(project), "pid": pid, "port": candidate, "instructions": instructions}
+            if not launched:
+                raise ValueError("ConvaiQuickStart is unavailable. Check the project's enabled toolsets and asset discovery.")
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(2)
+    raise ValueError(f"Selected editor PID {pid} has no verified MCP route. In that editor's Cmd field run "
+                     f"ModelContextProtocol.StartServer {free_port()}, then connect again. Check plugin enablement if the command is unavailable.")
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main(), ensure_ascii=True, indent=2))
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, http.client.HTTPException, RuntimeError) as error:
+        sys.exit(str(error))

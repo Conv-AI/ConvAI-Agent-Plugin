@@ -262,12 +262,17 @@ def main() -> int:
                 continue
             text = path.read_text(errors="ignore")
             rel = path.relative_to(ROOT)
+            # The desktop skill connects to the selected local editor. Hosted MCP
+            # configuration and the rest of this helper retain the production check.
+            host_check = text
+            if rel.as_posix().endswith("/skills/convai-unreal-setup/scripts/unreal.py"):
+                host_check = re.sub(r'^LOOPBACK = "127\.0\.0\.1"$', "", text, flags=re.M)
             check(
                 not SECRET.search(text),
                 f"{rel}: looks like it contains a credential",
             )
             check(
-                not NON_PROD_HOST.search(text),
+                not NON_PROD_HOST.search(host_check),
                 f"{rel}: references a non-production host",
             )
 
