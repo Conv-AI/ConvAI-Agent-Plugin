@@ -43,7 +43,7 @@ def sync(dest: Path) -> None:
 
 def version() -> str:
     plugin = PACKAGES["openai"] / "plugin.json"
-    return json.loads(plugin.read_text())["version"]
+    return json.loads(plugin.read_text(encoding="utf-8"))["version"]
 
 
 def zip_dir(src: Path, target: Path) -> None:
@@ -59,7 +59,7 @@ def build_local_codex() -> None:
     """Desktop preview uses the existing registered authoring connection."""
     source = PACKAGES["openai"]
     dest = ROOT / "dist" / "local-openai"
-    manifest = json.loads((source / "plugin.json").read_text())
+    manifest = json.loads((source / "plugin.json").read_text(encoding="utf-8"))
     for name in ("assets", "skills"):
         sync_target = dest / name
         if sync_target.exists():
@@ -118,7 +118,7 @@ def main() -> int:
             shutil.rmtree(target, ignore_errors=True)
             shutil.copytree(pkg, target)
             mcp_path = target / MCP_FILES[name]
-            mcp = json.loads(mcp_path.read_text())
+            mcp = json.loads(mcp_path.read_text(encoding="utf-8"))
             for server in mcp["mcpServers"].values():
                 server["url"] = args.mcp_url
             mcp_path.write_text(json.dumps(mcp, indent=2) + "\n")
