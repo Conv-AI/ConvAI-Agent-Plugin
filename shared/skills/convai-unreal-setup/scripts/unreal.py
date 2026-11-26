@@ -341,6 +341,7 @@ def run_project(args, project):
                                     cwd=project.parent)
         pid = launched.pid
     deadline = time.monotonic() + (180 if launched else 0)
+    timed_out_port = None
     while True:
         if launched and launched.poll() is not None:
             raise ValueError("Editor exited during startup. Inspect the selected project's startup log.")
@@ -353,6 +354,9 @@ def run_project(args, project):
                 continue
             try:
                 client = Mcp(candidate)
+            except TimeoutError:
+                timed_out_port = candidate
+                continue
             except (OSError, ValueError, KeyError, http.client.HTTPException):
                 continue
             with closing(client):
@@ -374,6 +378,9 @@ def run_project(args, project):
         if time.monotonic() >= deadline:
             break
         time.sleep(2)
+    if timed_out_port is not None:
+        raise ValueError(f"Selected editor PID {pid} already owns port {timed_out_port} but timed out during MCP initialization. "
+                         "Check the selected editor for a pending dialog or operation, let it finish and retry the same connection.")
     raise ValueError(f"Selected editor PID {pid} has no verified MCP route. In that editor's Cmd field run "
                      f"ModelContextProtocol.StartServer {free_port()}, then connect again. Check plugin enablement if the command is unavailable.")
 

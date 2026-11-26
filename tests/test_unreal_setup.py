@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from argparse import Namespace
 from unittest.mock import patch
 import zipfile
 
@@ -31,6 +32,23 @@ class UnrealSetupTests(unittest.TestCase):
         with patch.object(setup, "editors", return_value=[{"pid": 10, "project": None}]):
             with self.assertRaisesRegex(ValueError, "unresolved"):
                 setup.chosen(Path("Guide.uproject"))
+
+    def test_busy_editor_keeps_its_owned_port(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp, "Guide.uproject")
+            sdk_dir = project.parent / "Plugins/ConvAI"
+            skill = sdk_dir / "Content/Skills/ConvaiQuickStart.uasset"
+            skill.parent.mkdir(parents=True)
+            skill.touch()
+            (sdk_dir / "ConvAI.uplugin").write_text("{}")
+            args = Namespace(action="connect", engine=None, cloud_avatars=False)
+            with patch.object(setup, "selected_engine", return_value=(Path(temp), None)), \
+                    patch.object(setup, "chosen", return_value={"pid": 20, "launchPort": 2345}), \
+                    patch.object(setup, "addresses", return_value={2345}), \
+                    patch.object(setup, "Mcp", side_effect=TimeoutError), \
+                    patch.object(setup, "free_port", side_effect=AssertionError):
+                with self.assertRaisesRegex(ValueError, "already owns port 2345"):
+                    setup.run_project(args, project)
 
     def test_verified_archive_installs_only_selected_plugin(self):
         with tempfile.TemporaryDirectory() as temp:
