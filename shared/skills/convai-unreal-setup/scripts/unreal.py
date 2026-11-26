@@ -294,6 +294,7 @@ def main():
     parser.add_argument("project", nargs="?")
     parser.add_argument("tool", nargs="?")
     parser.add_argument("--engine")
+    parser.add_argument("--cloud-avatars", action="store_true", help="require the SDK's Cloud Avatars editor module")
     args = parser.parse_args()
     if args.action == "list":
         return editors()
@@ -312,16 +313,24 @@ def run_project(args, project):
     pid = editor["pid"] if editor else None
     installed = sdk(project, engine)
     skill = bool(installed and (installed / "Content/Skills/ConvaiQuickStart.uasset").is_file())
+    cloud_avatars = False
+    if installed:
+        descriptor = json.loads((installed / "ConvAI.uplugin").read_text(encoding="utf-8-sig"))
+        cloud_avatars = any(m.get("Name") == "ConvaiAvatarStudioEditor" for m in descriptor.get("Modules", []))
+    compatible = skill and (not args.cloud_avatars or cloud_avatars)
     if args.action == "status":
-        return {"project": str(project), "engine": str(engine), "pid": pid, "sdk": str(installed) if installed else None, "quickStartAsset": skill}
+        return {"project": str(project), "engine": str(engine), "pid": pid, "sdk": str(installed) if installed else None,
+                "quickStartAsset": skill, "cloudAvatars": cloud_avatars}
     if args.action == "install-sdk":
-        if skill:
+        if compatible:
             return {"reused": str(installed)}
-        if installed or pid:
-            raise ValueError("Review the existing SDK or let the user close the selected editor before installation.")
+        if pid:
+            raise ValueError("Let the user save and close the selected editor before installing its project SDK.")
+        if installed and installed.is_relative_to(project.parent):
+            raise ValueError("Review the existing project SDK before upgrading it.")
         return install(project)
-    if not skill:
-        raise ValueError("Install a compatible Convai SDK containing ConvaiQuickStart before connecting.")
+    if not compatible:
+        raise ValueError("Install a compatible Convai SDK with the requested capabilities before connecting.")
     launched = None
     if not pid:
         if args.action != "connect":
