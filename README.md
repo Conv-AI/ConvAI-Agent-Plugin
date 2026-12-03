@@ -31,11 +31,12 @@ CI fails if they drift.
 
 ### Unreal Engine setup in Codex on Windows
 
-With UE 5.8 installed, ask “Create an Unreal training scenario with a talking
-Convai guide.” Choose an open project, a project on disk, or a folder for a
-new one. The desktop skill checks the SDK, opens the selected editor and reads
-that installation's ConvaiQuickStart. Unreal handles runtime sign-in in its
-Convai window. Complete any requested sign-in or editor restart there.
+With UE 5.8 installed, tell Codex what you want to build or change. Choose an
+open project, a project on disk, or a folder for a new one. The setup skill
+checks the SDK, connects to the selected editor, and reads its ConvaiQuickStart.
+Codex can then discover that editor's tools and use them to work on your project.
+Unreal handles runtime sign-in in its Convai window. If an open editor requires
+a plugin restart, save your work and restart it when prompted.
 
 To test the local OpenAI package before publication, run `python scripts/build.py --local-codex`,
 then `codex plugin marketplace add .` and

@@ -22,7 +22,8 @@ PLUGINS = ("ConvAI", "ModelContextProtocol", "AllToolsets")
 LOOPBACK = "127.0.0.1"
 SKILL = "/ConvAI/Skills/ConvaiQuickStart.ConvaiQuickStart_C"
 ASSET = "Convai-UE5.8.zip"
-RELEASE = "https://github.com/Conv-AI/Convai-UnrealEngine-SDK-V4/releases/download/4.0.0-beta.34/"
+SDK_RELEASE = "4.0.0-beta.34"
+RELEASE = f"https://github.com/Conv-AI/Convai-UnrealEngine-SDK-V4/releases/download/{SDK_RELEASE}/"
 DIGEST = "4c9da63550173b7c48fbd9a41eaa0e0cbf0776aefa0a157c23f2b2d147437cd3"
 
 
@@ -141,7 +142,7 @@ def create(project):
     return {"created": str(project)}
 
 
-def install(project):
+def install(project, local_archive=None):
     plugins = project.parent / "Plugins"
     plugins.mkdir(exist_ok=True)
     dest = plugins / "ConvAI"
@@ -150,7 +151,8 @@ def install(project):
     with tempfile.TemporaryDirectory(dir=plugins, prefix=".convai-install-") as staging:
         staging = Path(staging)
         archive = staging / ASSET
-        with urllib.request.urlopen(RELEASE + ASSET, timeout=90) as src, archive.open("xb") as out:
+        source = local_archive.open("rb") if local_archive else urllib.request.urlopen(RELEASE + ASSET, timeout=90)
+        with source as src, archive.open("xb") as out:
             digest = hashlib.sha256()
             for block in iter(lambda: src.read(1024 * 1024), b""):
                 digest.update(block)
@@ -177,7 +179,7 @@ def install(project):
         if not (payload / "Content/Skills/ConvaiQuickStart.uasset").is_file():
             raise ValueError("SDK archive has no QuickStart.")
         payload.rename(dest)
-    return {"installed": str(dest), "release": "4.0.0-beta.34"}
+    return {"installed": str(dest), "release": SDK_RELEASE}
 
 
 def addresses(pid):
@@ -295,7 +297,13 @@ def main():
     parser.add_argument("tool", nargs="?")
     parser.add_argument("--engine")
     parser.add_argument("--cloud-avatars", action="store_true", help="require the SDK's Cloud Avatars editor module")
+    parser.add_argument("--require-release", action="store_true", help=f"require SDK release {SDK_RELEASE}")
+    parser.add_argument("--archive", type=Path, help="install-sdk only: verify and install a cached release ZIP")
     args = parser.parse_args()
+    if args.archive is not None and args.action != "install-sdk":
+        parser.error("--archive applies only to install-sdk")
+    if args.require_release and args.action not in ("status", "install-sdk", "connect", "call"):
+        parser.error("--require-release applies to status, install-sdk, connect, or call")
     if args.action == "list":
         return editors()
     if not args.project or Path(args.project).suffix.lower() != ".uproject":
@@ -313,13 +321,16 @@ def run_project(args, project):
     pid = editor["pid"] if editor else None
     installed = sdk(project, engine)
     skill = bool(installed and (installed / "Content/Skills/ConvaiQuickStart.uasset").is_file())
-    cloud_avatars = False
+    descriptor = {}
     if installed:
         descriptor = json.loads((installed / "ConvAI.uplugin").read_text(encoding="utf-8-sig"))
-        cloud_avatars = any(m.get("Name") == "ConvaiAvatarStudioEditor" for m in descriptor.get("Modules", []))
-    compatible = skill and (not args.cloud_avatars or cloud_avatars)
+    sdk_version = descriptor.get("VersionName")
+    cloud_avatars = any(m.get("Name") == "ConvaiAvatarStudioEditor" for m in descriptor.get("Modules", []))
+    matches_release = sdk_version == SDK_RELEASE
+    compatible = skill and (not args.cloud_avatars or cloud_avatars) and (not args.require_release or matches_release)
     if args.action == "status":
         return {"project": str(project), "engine": str(engine), "pid": pid, "sdk": str(installed) if installed else None,
+                "sdkVersion": sdk_version, "supportedRelease": SDK_RELEASE, "compatible": compatible,
                 "quickStartAsset": skill, "cloudAvatars": cloud_avatars}
     if args.action == "install-sdk":
         if compatible:
@@ -328,7 +339,10 @@ def run_project(args, project):
             raise ValueError("Let the user save and close the selected editor before installing its project SDK.")
         if installed and installed.is_relative_to(project.parent):
             raise ValueError("Review the existing project SDK before upgrading it.")
-        return install(project)
+        return install(project, args.archive)
+    if args.require_release and not matches_release:
+        raise ValueError(f"Selected SDK version is {sdk_version or 'unknown or absent'}. "
+                         f"Use install-sdk with --require-release to select {SDK_RELEASE}.")
     if not compatible:
         raise ValueError("Install a compatible Convai SDK with the requested capabilities before connecting.")
     launched = None

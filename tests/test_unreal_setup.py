@@ -41,7 +41,7 @@ class UnrealSetupTests(unittest.TestCase):
             skill.parent.mkdir(parents=True)
             skill.touch()
             (sdk_dir / "ConvAI.uplugin").write_text("{}")
-            args = Namespace(action="connect", engine=None, cloud_avatars=False)
+            args = Namespace(action="connect", engine=None, cloud_avatars=False, require_release=False)
             with patch.object(setup, "selected_engine", return_value=(Path(temp), None)), \
                     patch.object(setup, "chosen", return_value={"pid": 20, "launchPort": 2345}), \
                     patch.object(setup, "addresses", return_value={2345}), \
@@ -49,6 +49,50 @@ class UnrealSetupTests(unittest.TestCase):
                     patch.object(setup, "free_port", side_effect=AssertionError):
                 with self.assertRaisesRegex(ValueError, "already owns port 2345"):
                     setup.run_project(args, project)
+
+    def test_requested_release_selects_project_override_for_older_engine_sdk(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp, "Project", "Project.uproject")
+            engine = Path(temp, "UE")
+            sdk = engine / "Engine/Plugins/Marketplace/ConvAI"
+            skill = sdk / "Content/Skills/ConvaiQuickStart.uasset"
+            skill.parent.mkdir(parents=True)
+            skill.touch()
+            (sdk / "ConvAI.uplugin").write_text(json.dumps({"VersionName": "older"}))
+            args = Namespace(action="status", engine=None, cloud_avatars=False, require_release=False, archive=None)
+            with patch.object(setup, "selected_engine", return_value=(engine, None)), \
+                    patch.object(setup, "chosen", return_value=None), patch.object(setup, "install") as install:
+                self.assertTrue(setup.run_project(args, project)["compatible"])
+                args.action = "install-sdk"
+                self.assertEqual(setup.run_project(args, project)["reused"], str(sdk))
+                install.assert_not_called()
+                args.require_release = True
+                args.action = "status"
+                status = setup.run_project(args, project)
+                self.assertEqual(status["sdkVersion"], "older")
+                self.assertEqual(status["supportedRelease"], setup.SDK_RELEASE)
+                self.assertFalse(status["compatible"])
+                args.action = "connect"
+                with self.assertRaisesRegex(ValueError, "older"):
+                    setup.run_project(args, project)
+                args.action = "install-sdk"
+                setup.run_project(args, project)
+                install.assert_called_once_with(project, None)
+                (sdk / "ConvAI.uplugin").write_text(json.dumps({"VersionName": setup.SDK_RELEASE}))
+                self.assertEqual(setup.run_project(args, project)["reused"], str(sdk))
+
+    def test_wrong_release_in_existing_project_requires_upgrade_choice(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp, "Project.uproject")
+            sdk = project.parent / "Plugins/ConvAI"
+            sdk.mkdir(parents=True)
+            (sdk / "ConvAI.uplugin").write_text(json.dumps({"VersionName": "older"}))
+            args = Namespace(action="install-sdk", engine=None, cloud_avatars=False, require_release=True, archive=None)
+            with patch.object(setup, "selected_engine", return_value=(Path(temp), None)), \
+                    patch.object(setup, "chosen", return_value=None), patch.object(setup, "install") as install:
+                with self.assertRaisesRegex(ValueError, "existing project SDK"):
+                    setup.run_project(args, project)
+                install.assert_not_called()
 
     def test_verified_archive_installs_only_selected_plugin(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -68,3 +112,16 @@ class UnrealSetupTests(unittest.TestCase):
                 dest = Path(setup.install(project)["installed"])
             self.assertTrue((dest / "Content/Skills/ConvaiQuickStart.uasset").is_file())
             self.assertEqual(list(dest.rglob("README.txt")), [])
+
+            cached = Path(temp, setup.ASSET)
+            cached.write_bytes(archive)
+            second = Path(temp, "Second/Second.uproject")
+            setup.create(second)
+            with patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("unexpected download")):
+                with self.assertRaisesRegex(ValueError, "digest"):
+                    setup.install(second, cached)
+                self.assertEqual(list((second.parent / "Plugins").iterdir()), [])
+                with patch.object(setup, "DIGEST", hashlib.sha256(archive).hexdigest()):
+                    local_dest = Path(setup.install(second, cached)["installed"])
+            self.assertEqual((local_dest / "ConvAI.uplugin").read_bytes(), (dest / "ConvAI.uplugin").read_bytes())
+            self.assertEqual(cached.read_bytes(), archive)
