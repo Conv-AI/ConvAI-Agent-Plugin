@@ -107,7 +107,10 @@ def register_engine(association):
 
 def selected_engine(project, override):
     desc = json.loads(project.read_text(encoding="utf-8-sig"))
-    association = desc.get("EngineAssociation", "")
+    return resolve_engine(desc.get("EngineAssociation", ""), override)
+
+
+def resolve_engine(association, override):
     if re.fullmatch(r"\d+\.\d+", association) and association != "5.8":
         raise ValueError("This project targets UE " + association + ". Preserve its engine association.")
     root = Path(override) if override else register_engine(association)
@@ -118,27 +121,91 @@ def selected_engine(project, override):
     return root, exe
 
 
-def sdk(project, engine):
-    for directory in (project.parent / "Plugins", engine / "Engine/Plugins"):
-        if directory.exists():
-            for parent, dirs, files in os.walk(directory):
-                if any(f.lower() == "convai.uplugin" for f in files):
-                    return Path(parent)
-                if any(f.lower().endswith(".uplugin") for f in files):
-                    dirs.clear()
+def plugin_descriptors(roots):
+    for directory in roots:
+        for parent, dirs, files in os.walk(directory):
+            descriptors = [name for name in files if name.lower().endswith(".uplugin")]
+            if descriptors:
+                dirs.clear()
+                for name in descriptors:
+                    yield Path(parent, name)
+            else:
                 dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("Intermediate", "Binaries", "Saved")]
-    return None
 
 
-def create(project):
+def sdk(project, engine):
+    roots = (project.parent / "Plugins", engine / "Engine/Plugins")
+    return next((p.parent for p in plugin_descriptors(roots) if p.name.lower() == "convai.uplugin"), None)
+
+
+def enable_references(descriptor, project, engine, names):
+    requested = {}
+    for name in names:
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name) or name.endswith(".uplugin"):
+            raise ValueError(f"Use the plugin descriptor's base name: {name!r}")
+        requested[name.casefold()] = name
+    roots = [project.parent / "Plugins"]
+    roots.extend(project.parent / d for d in descriptor.get("AdditionalPluginDirectories", []))
+    roots.append(engine / "Engine/Plugins")
+    found = {}
+    for path in plugin_descriptors(roots):
+        key = path.stem.casefold()
+        if key in requested and key not in found:
+            metadata = json.loads(path.read_text(encoding="utf-8-sig"))
+            if not isinstance(metadata, dict) or not isinstance(metadata.get("FileVersion"), int):
+                raise ValueError(f"Invalid plugin descriptor: {path}")
+            found[key] = path.stem
+            if len(found) == len(requested):
+                break
+    missing = [name for key, name in requested.items() if key not in found]
+    if missing:
+        raise ValueError("Plugin descriptor not found: " + ", ".join(missing))
+    refs = descriptor.setdefault("Plugins", [])
+    changed = []
+    for key in requested:
+        matches = [r for r in refs if r["Name"].casefold() == key]
+        if not matches:
+            refs.append({"Name": found[key], "Enabled": True})
+            changed.append(found[key])
+        elif any(ref.get("Enabled") is not True for ref in matches):
+            for ref in matches:
+                ref["Enabled"] = True
+            changed.append(found[key])
+    return changed
+
+
+def write_descriptor(project, descriptor, before=None):
+    encoding = "utf-8-sig" if before and before.startswith(b"\xef\xbb\xbf") else "utf-8"
+    fd, temp = tempfile.mkstemp(dir=project.parent, prefix=".convai-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding=encoding) as out:
+            json.dump(descriptor, out, indent=2, ensure_ascii=False)
+            out.write("\n")
+        if before is None:
+            if os.name == "nt":
+                os.rename(temp, project)  # Windows fails if the destination already exists.
+            else:
+                os.link(temp, project)
+        else:
+            if project.read_bytes() != before:
+                raise ValueError("Project descriptor changed during setup. Read it again before retrying.")
+            os.replace(temp, project)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def create(project, names=(), engine_override=None):
     if project.exists() or (project.parent.exists() and any(project.parent.iterdir())):
         raise ValueError("Choose an empty destination or select the existing .uproject.")
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", project.stem):
         raise ValueError("Use letters, digits and underscores for the Unreal project name.")
+    descriptor = {"FileVersion": 3, "EngineAssociation": "5.8",
+                  "Plugins": [{"Name": name, "Enabled": True} for name in PLUGINS]}
+    if names:
+        engine, _ = resolve_engine(descriptor["EngineAssociation"], engine_override)
+        enable_references(descriptor, project, engine, names)
     project.parent.mkdir(parents=True, exist_ok=True)
-    with project.open("x", encoding="utf-8") as out:
-        json.dump({"FileVersion": 3, "EngineAssociation": "5.8",
-                   "Plugins": [{"Name": name, "Enabled": True} for name in PLUGINS]}, out, indent=2)
+    write_descriptor(project, descriptor)
     return {"created": str(project)}
 
 
@@ -292,14 +359,20 @@ def free_port():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("list", "create", "install-sdk", "status", "connect", "call"))
+    parser.add_argument("action", choices=("list", "create", "enable-plugins", "install-sdk", "status", "connect", "call"))
     parser.add_argument("project", nargs="?")
     parser.add_argument("tool", nargs="?")
     parser.add_argument("--engine")
     parser.add_argument("--cloud-avatars", action="store_true", help="require the SDK's Cloud Avatars editor module")
     parser.add_argument("--require-release", action="store_true", help=f"require SDK release {SDK_RELEASE}")
     parser.add_argument("--archive", type=Path, help="install-sdk only: verify and install a cached release ZIP")
+    parser.add_argument("--enable-plugin", action="append", default=[], metavar="NAME",
+                        help="enable an installed editor dependency in the project; repeat for multiple plugins")
     args = parser.parse_args()
+    if args.enable_plugin and args.action not in ("create", "enable-plugins"):
+        parser.error("--enable-plugin applies only to create or enable-plugins")
+    if args.action == "enable-plugins" and not args.enable_plugin:
+        parser.error("enable-plugins requires at least one --enable-plugin NAME")
     if args.archive is not None and args.action != "install-sdk":
         parser.error("--archive applies only to install-sdk")
     if args.require_release and args.action not in ("status", "install-sdk", "connect", "call"):
@@ -309,14 +382,23 @@ def main():
     if not args.project or Path(args.project).suffix.lower() != ".uproject":
         raise ValueError("Pass the selected .uproject path.")
     project = Path(args.project).resolve()
-    with setup_lock(project) if args.action in ("connect", "install-sdk", "create") else nullcontext():
+    with setup_lock(project) if args.action in ("connect", "install-sdk", "create", "enable-plugins") else nullcontext():
         return run_project(args, project)
 
 
 def run_project(args, project):
     if args.action == "create":
-        return create(project)
+        return create(project, args.enable_plugin, args.engine)
     engine, exe = selected_engine(project, args.engine)
+    if args.action == "enable-plugins":
+        before = project.read_bytes()
+        descriptor = json.loads(before.decode("utf-8-sig"))
+        changed = enable_references(descriptor, project, engine, args.enable_plugin)
+        if changed:
+            if chosen(project):
+                raise ValueError("Close the selected editor before changing its project plugin references.")
+            write_descriptor(project, descriptor, before)
+        return {"project": str(project), "changed": changed}
     editor = chosen(project)
     pid = editor["pid"] if editor else None
     installed = sdk(project, engine)

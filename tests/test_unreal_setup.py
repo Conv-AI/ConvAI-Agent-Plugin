@@ -16,6 +16,71 @@ spec.loader.exec_module(setup)
 
 
 class UnrealSetupTests(unittest.TestCase):
+    def fake_plugin(self, directory, name):
+        descriptor = directory / name / (name + ".uplugin")
+        descriptor.parent.mkdir(parents=True)
+        descriptor.write_text('{"FileVersion":3}')
+
+    def test_create_validates_requested_plugins_before_writing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            engine = root / "EngineInstall"
+            self.fake_plugin(engine / "Engine/Plugins/Editor", "ExampleTools")
+            project = root / "Project/Project.uproject"
+            with patch.object(setup, "resolve_engine", return_value=(engine, None)):
+                for bad in ("../outside", "Missing", "ExampleTools.uplugin"):
+                    with self.subTest(name=bad), self.assertRaises(ValueError):
+                        setup.create(project, ["ExampleTools", bad])
+                    self.assertFalse(project.parent.exists())
+                setup.create(project, ["exampletools", "ExampleTools"])
+            self.assertEqual([r["Name"] for r in json.loads(project.read_bytes())["Plugins"]],
+                             [*setup.PLUGINS, "ExampleTools"])
+
+    def test_enable_plugins_preserves_metadata_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = root / "Project/Project.uproject"
+            engine = root / "EngineInstall"
+            self.fake_plugin(project.parent / "Plugins", "LocalTools")
+            self.fake_plugin(root / "Extra", "ExtraTools")
+            other = {"Name": "Disabled", "Enabled": False, "PlatformDenyList": ["Win64"]}
+            initial = {"FileVersion": 3, "AdditionalPluginDirectories": ["../Extra"], "Custom": "retained",
+                       "Plugins": [{"Name": "LocalTools", "Enabled": False, "PlatformAllowList": ["Win64"]}, other]}
+            project.write_text(json.dumps(initial), encoding="utf-8-sig")
+            args = Namespace(action="enable-plugins", engine=None, enable_plugin=["localtools", "ExtraTools"])
+            with patch.object(setup, "selected_engine", return_value=(engine, None)), \
+                    patch.object(setup, "chosen", return_value={"pid": 123}):
+                before = project.read_bytes()
+                with self.assertRaisesRegex(ValueError, "Close the selected editor"):
+                    setup.run_project(args, project)
+                self.assertEqual(project.read_bytes(), before)
+            with patch.object(setup, "selected_engine", return_value=(engine, None)), \
+                    patch.object(setup, "chosen", return_value=None):
+                self.assertEqual(setup.run_project(args, project)["changed"], ["LocalTools", "ExtraTools"])
+                after = project.read_bytes()
+                self.assertTrue(after.startswith(b"\xef\xbb\xbf"))
+                initial["Plugins"][0]["Enabled"] = True
+                initial["Plugins"].append({"Name": "ExtraTools", "Enabled": True})
+                self.assertEqual(json.loads(after), initial)
+                with patch.object(setup, "write_descriptor", side_effect=AssertionError("unexpected write")):
+                    self.assertEqual(setup.run_project(args, project)["changed"], [])
+                self.assertEqual(project.read_bytes(), after)
+                args.enable_plugin = ["../bad"]
+                with self.assertRaises(ValueError):
+                    setup.run_project(args, project)
+                self.assertEqual(project.read_bytes(), after)
+
+    def test_descriptor_publish_preserves_concurrent_edits_and_cleans_staging(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp, "Project.uproject")
+            project.write_bytes(b'{"Custom":1}')
+            with self.assertRaisesRegex(ValueError, "changed during setup"):
+                setup.write_descriptor(project, {}, before=b"{}")
+            with self.assertRaises(FileExistsError):
+                setup.write_descriptor(project, {})
+            self.assertEqual(project.read_bytes(), b'{"Custom":1}')
+            self.assertEqual(list(project.parent.iterdir()), [project])
+
     def test_create_preserves_existing_project(self):
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp, "Guide/Guide.uproject")
