@@ -19,7 +19,7 @@ class UnrealSetupTests(unittest.TestCase):
     def fake_plugin(self, directory, name):
         descriptor = directory / name / (name + ".uplugin")
         descriptor.parent.mkdir(parents=True)
-        descriptor.write_text('{"FileVersion":3}')
+        descriptor.write_text('{"FileVersion":3, "Description":"literal ,]", "Modules": [{},],}')
 
     def test_create_validates_requested_plugins_before_writing(self):
         with tempfile.TemporaryDirectory() as temp:

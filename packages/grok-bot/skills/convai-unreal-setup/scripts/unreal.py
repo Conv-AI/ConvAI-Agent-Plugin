@@ -138,6 +138,13 @@ def sdk(project, engine):
     return next((p.parent for p in plugin_descriptors(roots) if p.name.lower() == "convai.uplugin"), None)
 
 
+def read_plugin(path):
+    # UE accepts trailing commas in shipped descriptors. Preserve punctuation inside strings.
+    text = path.read_text(encoding="utf-8-sig")
+    tokens = r'"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])'
+    return json.loads(re.sub(tokens, lambda m: "" if m[0] == "," else m[0], text))
+
+
 def enable_references(descriptor, project, engine, names):
     requested = {}
     for name in names:
@@ -151,7 +158,7 @@ def enable_references(descriptor, project, engine, names):
     for path in plugin_descriptors(roots):
         key = path.stem.casefold()
         if key in requested and key not in found:
-            metadata = json.loads(path.read_text(encoding="utf-8-sig"))
+            metadata = read_plugin(path)
             if not isinstance(metadata, dict) or not isinstance(metadata.get("FileVersion"), int):
                 raise ValueError(f"Invalid plugin descriptor: {path}")
             found[key] = path.stem
@@ -405,7 +412,7 @@ def run_project(args, project):
     skill = bool(installed and (installed / "Content/Skills/ConvaiQuickStart.uasset").is_file())
     descriptor = {}
     if installed:
-        descriptor = json.loads((installed / "ConvAI.uplugin").read_text(encoding="utf-8-sig"))
+        descriptor = read_plugin(installed / "ConvAI.uplugin")
     sdk_version = descriptor.get("VersionName")
     cloud_avatars = any(m.get("Name") == "ConvaiAvatarStudioEditor" for m in descriptor.get("Modules", []))
     matches_release = sdk_version == SDK_RELEASE
