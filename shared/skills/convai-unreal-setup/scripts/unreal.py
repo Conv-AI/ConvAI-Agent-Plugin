@@ -3,6 +3,7 @@ import argparse
 from contextlib import closing, contextmanager, nullcontext
 import ctypes
 from ctypes import wintypes
+import errno
 from functools import cached_property
 import hashlib
 import http.client
@@ -10,6 +11,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -430,6 +432,50 @@ def free_port():
         return sock.getsockname()[1]
 
 
+def port_available(port):
+    with socket.socket() as sock:
+        if os.name == "nt":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        try:
+            sock.bind((LOOPBACK, port))
+        except OSError as error:
+            if error.errno in (errno.EADDRINUSE, errno.EACCES, 10048, 10013):
+                return False
+            raise
+        return True
+
+
+def automatic_port(project):
+    settings = project.parent / "Saved/Config/WindowsEditor/EditorPerProjectUserSettings.ini"
+    if not settings.is_file() or not settings.resolve().is_relative_to(project.parent):
+        return None
+    data = settings.read_bytes()
+    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    in_transport = False
+    for line in data.decode(encoding, errors="replace").splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            in_transport = line.casefold() == "[convaimcptransport]"
+        elif in_transport and (match := re.fullmatch(r"AutomaticPort\s*=\s*(\d{1,5})", line, re.I)):
+            return int(match[1])
+    return None
+
+
+def replacement_port(old):
+    # The native transaction only alters the original port digits, preserving every other TOML byte.
+    digits = len(str(old))
+    candidate = free_port()
+    if candidate != old and len(str(candidate)) == digits:
+        return candidate
+    low = 10 ** (digits - 1)
+    high = min(10 ** digits - 1, 65535)
+    for _ in range(32):
+        candidate = low + secrets.randbelow(high - low + 1)
+        if candidate != old and port_available(candidate):
+            return candidate
+    raise ValueError("No available loopback port was found for this project's automatic endpoint.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("list", "create", "enable-plugins", "install-sdk", "status", "setup-codex", "connect", "skills", "call"))
@@ -494,9 +540,12 @@ def run_project(args, project):
     matches_release = sdk_version == SDK_RELEASE
     compatible = skill and (not args.cloud_avatars or cloud_avatars) and (not args.require_release or matches_release)
     native_setup = False
+    can_move_port = False
     if installed and args.action in ("status", "setup-codex", "connect"):
         header = installed / "Source/ConvaiEditor/Public/Services/Mcp/ConvaiMcpSetup.h"
-        native_setup = header.is_file() and b"ApplyRequestedCodexTransport(" in header.read_bytes()
+        contract = header.read_bytes() if header.is_file() else b""
+        native_setup = b"ApplyRequestedCodexTransport(" in contract
+        can_move_port = b"ConvaiSetupMoveFromPort" in contract
     if args.action == "status":
         return {"project": str(project), "engine": str(engine), "pid": pid, "sdk": str(installed) if installed else None,
                 "sdkVersion": sdk_version, "supportedRelease": SDK_RELEASE, "compatible": compatible,
@@ -525,6 +574,15 @@ def run_project(args, project):
                              "Set Up AI Coding (MCP) for persistent setup, or connect to the running project.")
     if args.action == "setup-codex" or (args.action == "connect" and not pid and native_setup and endpoint is None):
         setup_request = uuid.uuid4().hex
+    requested_port = getattr(args, "port", None)
+    if not pid and requested_port and not port_available(requested_port):
+        raise ValueError(f"Requested fixed MCP port {requested_port} is occupied. The project's configuration was preserved.")
+    move_from = None
+    if not pid and endpoint and args.action in ("setup-codex", "connect") and not port_available(endpoint[0]):
+        if requested_port is not None or not can_move_port or automatic_port(project) != endpoint[0]:
+            raise ValueError(f"Project MCP port {endpoint[0]} is occupied. Its fixed or externally managed configuration was preserved.")
+        move_from = endpoint[0]
+        setup_request = uuid.uuid4().hex
     path = endpoint[1] if endpoint else "/mcp"
     launched = None
     if not pid:
@@ -532,11 +590,14 @@ def run_project(args, project):
             raise ValueError("Selected project is closed. Connect first.")
         if setup_request:
             launch_args = [f"-ConvaiSetupCodexMcp={setup_request}", "-EnablePlugins=" + ",".join((*PLUGINS, "Terminal"))]
-            requested_port = getattr(args, "port", None)
-            if requested_port is not None:
+            if move_from is not None:
+                port = replacement_port(move_from)
+                launch_args.extend((f"-ConvaiSetupMoveFromPort={move_from}", f"-ModelContextProtocolPort={port}",
+                                    "-ModelContextProtocolStartServer"))
+            elif requested_port is not None:
                 if endpoint and endpoint[0] != requested_port:
                     raise ValueError("The requested port differs from the existing project Codex configuration.")
-                launch_args.append(f"-ModelContextProtocolPort={requested_port}")
+                launch_args.extend((f"-ModelContextProtocolPort={requested_port}", "-ConvaiSetupFixedPort"))
             elif endpoint is None:
                 launch_args.append(f"-ConvaiSetupAvailablePort={free_port()}")
             else:

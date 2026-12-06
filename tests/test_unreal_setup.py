@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import socket
 import tempfile
 import unittest
 from argparse import Namespace
@@ -166,6 +167,52 @@ class UnrealSetupTests(unittest.TestCase):
                 with self.subTest(url=url), self.assertRaisesRegex(ValueError, "loopback"):
                     setup.codex_endpoint(project)
 
+    def test_occupied_managed_port_requests_native_migration_and_preserves_fixed_ports(self):
+        with tempfile.TemporaryDirectory() as temp, socket.socket() as foreign:
+            root = Path(temp).resolve()
+            project = root / "Demo.uproject"
+            sdk = root / "Plugins/ConvAI"
+            skill = sdk / "Content/Skills/ConvaiQuickStart.uasset"
+            skill.parent.mkdir(parents=True)
+            skill.touch()
+            (sdk / "ConvAI.uplugin").write_text("{}")
+            header = sdk / "Source/ConvaiEditor/Public/Services/Mcp/ConvaiMcpSetup.h"
+            header.parent.mkdir(parents=True)
+            header.write_text("ApplyRequestedCodexTransport( ConvaiSetupMoveFromPort")
+            foreign.bind((setup.LOOPBACK, 0))
+            foreign.listen(1)
+            foreign.setblocking(False)
+            old_port = foreign.getsockname()[1]
+            config = root / ".codex/config.toml"
+            config.parent.mkdir()
+            original = f'[mcp_servers.unreal-mcp]\nurl = "http://127.0.0.1:{old_port}/editor"\n'
+            config.write_text(original)
+            args = Namespace(action="connect", engine=None, cloud_avatars=False, require_release=False, port=None)
+            with patch.object(setup, "selected_engine", return_value=(root, root / "UnrealEditor.exe")), \
+                    patch.object(setup, "chosen", return_value=None), patch.object(setup.subprocess, "Popen") as launch, \
+                    patch.object(setup, "wait_native_setup", side_effect=ValueError("replacement became occupied")), \
+                    patch.object(setup, "Mcp", side_effect=AssertionError("foreign listener contacted")):
+                with self.assertRaisesRegex(ValueError, "externally managed"):
+                    setup.run_project(args, project)
+                settings = root / "Saved/Config/WindowsEditor/EditorPerProjectUserSettings.ini"
+                settings.parent.mkdir(parents=True)
+                settings.write_text(f"[ConvaiMcpTransport]\nAutomaticPort={old_port}\n")
+                args.port = old_port
+                with self.assertRaisesRegex(ValueError, "fixed"):
+                    setup.run_project(args, project)
+                launch.assert_not_called()
+                args.port = None
+                with self.assertRaisesRegex(ValueError, "replacement became occupied"):
+                    setup.run_project(args, project)
+                command = launch.call_args.args[0]
+                self.assertIn(f"-ConvaiSetupMoveFromPort={old_port}", command)
+                chosen_port = int(next(a.split("=")[1] for a in command if a.startswith("-ModelContextProtocolPort=")))
+                self.assertNotEqual(chosen_port, old_port)
+                self.assertEqual(len(str(chosen_port)), len(str(old_port)))
+                self.assertEqual(config.read_text(), original)
+                with self.assertRaises(BlockingIOError):
+                    foreign.accept()
+
     def test_native_setup_uses_sdk_receipt_and_verifies_live_project(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -215,6 +262,11 @@ class UnrealSetupTests(unittest.TestCase):
                     setup.run_project(args, project)
                 launch.assert_not_called()
                 chosen.return_value = None
+                args.port = 9333
+                with patch.object(setup, "port_available", return_value=False), self.assertRaisesRegex(ValueError, "fixed MCP port"):
+                    setup.run_project(args, project)
+                launch.assert_not_called()
+                args.port = None
                 mcp.return_value.agent_skills.side_effect = lambda paths=(): (
                     {setup.SKILL: {"instructions": "Verified"}} if paths else {setup.SKILL: "QuickStart"})
                 args.action = "connect"  # A new capable project takes the same native route automatically.
