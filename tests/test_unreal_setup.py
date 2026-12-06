@@ -144,7 +144,8 @@ class UnrealSetupTests(unittest.TestCase):
                 launch.return_value.pid = 43
                 launch.return_value.poll.return_value = None
                 addresses.return_value = {9001}
-                client.return_value.quick_start.return_value = "Ready"
+                client.return_value.agent_skills.side_effect = lambda paths=(): (
+                    {setup.SKILL: {"instructions": "Ready"}} if paths else {setup.SKILL: "QuickStart"})
                 result = setup.run_project(args, project)
                 self.assertEqual((result["port"], result["path"], result["pid"]), (9001, "/editor", 43))
                 addresses.assert_called_with(43)
@@ -214,10 +215,12 @@ class UnrealSetupTests(unittest.TestCase):
                     setup.run_project(args, project)
                 launch.assert_not_called()
                 chosen.return_value = None
-                mcp.return_value.quick_start.return_value = "Verified"
+                mcp.return_value.agent_skills.side_effect = lambda paths=(): (
+                    {setup.SKILL: {"instructions": "Verified"}} if paths else {setup.SKILL: "QuickStart"})
                 args.action = "connect"  # A new capable project takes the same native route automatically.
                 self.assertEqual(setup.run_project(args, project), {
-                    "project": str(project), "port": 9333, "path": "/editor", "pid": 51, "instructions": "Verified"})
+                    "project": str(project), "port": 9333, "path": "/editor", "pid": 51, "instructions": "Verified",
+                    "availableSkills": {setup.SKILL: "QuickStart"}})
                 launch.assert_called_once()
                 owned.assert_called_once_with(51)
                 mcp.assert_called_once_with(9333, "/editor")
@@ -233,6 +236,31 @@ class UnrealSetupTests(unittest.TestCase):
                     stream.write("ConvaiMcp: Codex transport current failed: Config could not be verified.\n")
                 with self.assertRaisesRegex(ValueError, "Config could not be verified"):
                     setup.wait_native_setup(project, editor, "current", setup.time.monotonic() + 1)
+
+    def test_reads_registered_skill_catalog_and_details_in_both_tool_modes(self):
+        path = "/Game/Skills/ProjectGuide.ProjectGuide_C"
+        catalog = {path: "Guide for this project"}
+        details = {path: {"instructions": "Use the project's registered workflow."}}
+        for names in (["call_tool"], ["ToolsetRegistry_AgentSkillToolset_ListSkills",
+                                     "ToolsetRegistry_AgentSkillToolset_GetSkills"]):
+            with self.subTest(names=names):
+                client = object.__new__(setup.Mcp)
+                client.rpc = Mock(return_value={"tools": [{"name": name} for name in names]})
+                client.tool = Mock(side_effect=[[{"type": "text", "text": json.dumps({"returnValue": values})}]
+                                               for values in (catalog, details, {})])
+                self.assertEqual(client.agent_skills(), catalog)
+                self.assertEqual(client.agent_skills([path]), details)
+                with self.assertRaisesRegex(ValueError, "No live instructions"):
+                    client.agent_skills(["/Game/Removed"])
+                calls = client.tool.call_args_list
+                if names == ["call_tool"]:
+                    self.assertEqual(calls[0].args[1]["tool_name"], "ListSkills")
+                    self.assertEqual(calls[1].args[1], {"toolset_name": "ToolsetRegistry.AgentSkillToolset",
+                                                       "tool_name": "GetSkills", "arguments": {"skillPaths": [path]}})
+                else:
+                    self.assertEqual(calls[0].args, (names[0], {}))
+                    self.assertEqual(calls[1].args, (names[1], {"skillPaths": [path]}))
+                client.rpc.assert_called_once_with("tools/list", {})
 
     def test_viewport_capture_passes_native_optional_arguments_as_null(self):
         viewport_spec = importlib.util.spec_from_file_location("viewport", SCRIPT.with_name("viewport.py"))

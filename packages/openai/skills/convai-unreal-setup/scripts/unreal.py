@@ -3,6 +3,7 @@ import argparse
 from contextlib import closing, contextmanager, nullcontext
 import ctypes
 from ctypes import wintypes
+from functools import cached_property
 import hashlib
 import http.client
 import json
@@ -374,24 +375,31 @@ class Mcp:
             raise ValueError(str(result.get("content")))
         return result["content"]
 
-    def quick_start(self):
-        catalog = self.rpc("tools/list", {})["tools"]
-        names = {tool["name"] for tool in catalog}
-        params = {"skillPaths": [SKILL]}
-        if "call_tool" in names:
+    @cached_property
+    def tool_names(self):
+        return {tool["name"] for tool in self.rpc("tools/list", {})["tools"]}
+
+    def agent_skills(self, paths=()):
+        method = "GetSkills" if paths else "ListSkills"
+        params = {"skillPaths": list(paths)} if paths else {}
+        if "call_tool" in self.tool_names:
             result = self.tool("call_tool", {"toolset_name": "ToolsetRegistry.AgentSkillToolset",
-                                             "tool_name": "GetSkills", "arguments": params})
+                                             "tool_name": method, "arguments": params})
         else:
-            readers = [name for name in names if name.lower().endswith("getskills") and "agentskill" in name.lower()]
+            readers = [name for name in self.tool_names
+                       if name.lower().endswith(method.lower()) and "agentskill" in name.lower()]
             if len(readers) != 1:
-                return None
+                raise ValueError(f"The selected editor does not advertise a unique AgentSkillToolset.{method}.")
             result = self.tool(readers[0], params)
         for entry in result:
             if entry.get("type") == "text":
-                skill = json.loads(entry["text"]).get("returnValue", {}).get(SKILL, {})
-                if skill.get("instructions"):
-                    return skill["instructions"]
-        return None
+                values = json.loads(entry["text"]).get("returnValue")
+                if isinstance(values, dict):
+                    missing = [path for path in paths if not values.get(path, {}).get("instructions")]
+                    if missing:
+                        raise ValueError("No live instructions found for " + ", ".join(missing))
+                    return values
+        raise ValueError(f"AgentSkillToolset.{method} did not return a skill map.")
 
     def close(self):
         if "Mcp-Session-Id" not in self.headers:
@@ -424,7 +432,7 @@ def free_port():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("list", "create", "enable-plugins", "install-sdk", "status", "setup-codex", "connect", "call"))
+    parser.add_argument("action", choices=("list", "create", "enable-plugins", "install-sdk", "status", "setup-codex", "connect", "skills", "call"))
     parser.add_argument("project", nargs="?")
     parser.add_argument("tool", nargs="?")
     parser.add_argument("--engine")
@@ -433,6 +441,8 @@ def main():
     parser.add_argument("--archive", type=Path, help="install-sdk only: verify and install a cached release ZIP")
     parser.add_argument("--port", type=int, help="setup-codex only: choose the project's persistent MCP port")
     parser.add_argument("--offscreen", action="store_true", help="open a new setup or connect editor with offscreen rendering")
+    parser.add_argument("--skill", action="append", default=[], metavar="CLASS_PATH",
+                        help="skills only: read instructions for a class path from the live skill catalog; repeatable")
     parser.add_argument("--enable-plugin", action="append", default=[], metavar="NAME",
                         help="enable an installed editor dependency in the project; repeat for multiple plugins")
     args = parser.parse_args()
@@ -446,8 +456,10 @@ def main():
         parser.error("--port requires setup-codex and a port from 1 to 65535")
     if args.offscreen and args.action not in ("setup-codex", "connect"):
         parser.error("--offscreen applies only to setup-codex or connect")
-    if args.require_release and args.action not in ("status", "install-sdk", "setup-codex", "connect", "call"):
-        parser.error("--require-release applies to status, install-sdk, setup-codex, connect, or call")
+    if args.skill and args.action != "skills":
+        parser.error("--skill applies only to skills")
+    if args.require_release and args.action not in ("status", "install-sdk", "setup-codex", "connect", "skills", "call"):
+        parser.error("--require-release applies to status, install-sdk, setup-codex, connect, skills, or call")
     if args.action == "list":
         return editors()
     if not args.project or Path(args.project).suffix.lower() != ".uproject":
@@ -565,19 +577,23 @@ def run_project(args, project):
             except (OSError, ValueError, KeyError, http.client.HTTPException):
                 continue
             with closing(client):
+                if args.action == "skills":
+                    return client.agent_skills(args.skill)
                 if args.action == "call":
                     if not args.tool:
                         raise ValueError("Specify a tool from the selected editor's catalog.")
                     params = json.load(sys.stdin) if not sys.stdin.isatty() and args.tool != "list_toolsets" else {}
                     return client.tool(args.tool, params)
                 try:
-                    instructions = client.quick_start()
+                    instructions = client.agent_skills([SKILL])[SKILL]["instructions"]
+                    available_skills = client.agent_skills()
                 except (KeyError, ValueError):
                     if not launched:
                         raise
                     continue
                 if instructions:
-                    return {"project": str(project), "pid": pid, "port": candidate, "path": path, "instructions": instructions}
+                    return {"project": str(project), "pid": pid, "port": candidate, "path": path,
+                            "instructions": instructions, "availableSkills": available_skills}
             if not launched:
                 raise ValueError("ConvaiQuickStart is unavailable. Check the project's enabled toolsets and asset discovery.")
         if time.monotonic() >= deadline:
