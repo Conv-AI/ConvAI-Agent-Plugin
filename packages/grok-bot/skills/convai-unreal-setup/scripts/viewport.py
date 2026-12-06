@@ -50,7 +50,8 @@ def main():
     if args.engine:
         command.extend(["--engine", str(args.engine)])
     request = {"toolset_name": "EditorToolset.EditorAppToolset",
-               "tool_name": "CaptureViewport", "arguments": {"bShowUI": False}}
+               "tool_name": "CaptureViewport",
+               "arguments": {"captureTransform": None, "annotations": None, "bShowUI": False}}
     response = subprocess.run(command, input=json.dumps(request), stdout=subprocess.PIPE,
                               text=True, check=True)
     data, width, height = viewport_png(json.loads(response.stdout))

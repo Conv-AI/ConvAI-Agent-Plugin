@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import importlib.util
 import io
@@ -232,6 +233,23 @@ class UnrealSetupTests(unittest.TestCase):
                     stream.write("ConvaiMcp: Codex transport current failed: Config could not be verified.\n")
                 with self.assertRaisesRegex(ValueError, "Config could not be verified"):
                     setup.wait_native_setup(project, editor, "current", setup.time.monotonic() + 1)
+
+    def test_viewport_capture_passes_native_optional_arguments_as_null(self):
+        viewport_spec = importlib.util.spec_from_file_location("viewport", SCRIPT.with_name("viewport.py"))
+        viewport = importlib.util.module_from_spec(viewport_spec)
+        viewport_spec.loader.exec_module(viewport)
+        data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jCxkAAAAASUVORK5CYII="
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp, "Demo.uproject")
+            project.touch()
+            output = project.with_suffix(".png")
+            with patch.object(viewport.sys, "argv", ["viewport.py", str(project), str(output)]), \
+                    patch.object(viewport.subprocess, "run") as run, patch("builtins.print"):
+                run.return_value.stdout = json.dumps([{"type": "image", "data": data}])
+                viewport.main()
+                request = json.loads(run.call_args.kwargs["input"])
+                self.assertEqual(request["arguments"], {"captureTransform": None, "annotations": None, "bShowUI": False})
+                self.assertEqual(output.read_bytes(), base64.b64decode(data))
 
     def test_requested_release_selects_project_override_for_older_engine_sdk(self):
         with tempfile.TemporaryDirectory() as temp:
