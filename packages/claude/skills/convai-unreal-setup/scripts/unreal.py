@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import uuid
 import zipfile
 
 PLUGINS = ("ConvAI", "ModelContextProtocol", "AllToolsets")
@@ -274,9 +275,66 @@ def ports(project):
     return []
 
 
+def codex_endpoint(project):
+    """Read Epic's project-scoped unreal-mcp entry, when configured by the SDK."""
+    config = project.parent / ".codex/config.toml"
+    if not config.is_file():
+        return None
+    if not config.resolve().is_relative_to(project.parent):
+        raise ValueError("The project's Codex configuration resolves outside the project.")
+    try:
+        import tomllib
+    except ImportError:
+        raise ValueError("Use Python 3.11+ or the UE 5.8 bundled Python to read the project's Codex configuration.")
+    servers = tomllib.loads(config.read_text(encoding="utf-8-sig")).get("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise ValueError("The project's Codex mcp_servers setting must be a TOML table.")
+    entry = servers.get("unreal-mcp")
+    if entry is None:
+        return None
+    url = entry.get("url", "") if isinstance(entry, dict) else ""
+    match = re.fullmatch(r"http://127\.0\.0\.1:(\d{1,5})(/[^\s?#]*)", url) if isinstance(url, str) else None
+    if not match or not 0 < int(match[1]) <= 65535:
+        raise ValueError("The project's unreal-mcp entry must specify the SDK's loopback HTTP port and path.")
+    return int(match[1]), match[2]
+
+
+def wait_native_setup(project, process, request, deadline):
+    log = project.parent / "Saved/Logs" / (project.stem + ".log")
+    marker = f"ConvaiMcp: Codex transport {request} ".encode()
+    offset = 0
+    identity = None
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise ValueError("Editor exited during native Codex setup. Inspect the selected project's startup log.")
+        if log.is_file():
+            with log.open("rb") as stream:
+                stat = os.fstat(stream.fileno())
+                if stat.st_ino != identity or stat.st_size < offset:
+                    offset = 0
+                identity = stat.st_ino
+                stream.seek(offset)
+                for line in stream:
+                    if not line.endswith(b"\n"):
+                        break
+                    offset += len(line)
+                    if marker in line:
+                        outcome = line.partition(marker)[2].decode("utf-8", errors="replace").strip()
+                        if outcome == "configured.":
+                            endpoint = codex_endpoint(project)
+                            if endpoint is None:
+                                raise ValueError("Native setup did not produce the project's unreal-mcp client entry.")
+                            return endpoint
+                        if outcome.startswith("failed:"):
+                            raise ValueError("Native Codex setup " + outcome)
+        time.sleep(1)
+    raise ValueError("The selected editor did not confirm native Codex setup. Review the project's startup log.")
+
+
 class Mcp:
-    def __init__(self, port):
+    def __init__(self, port, path="/mcp"):
         self.port = port
+        self.path = path
         self.headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
         self.seq = 0
         hello = self.rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
@@ -291,7 +349,7 @@ class Mcp:
             data["id"] = self.seq
         conn = http.client.HTTPConnection(LOOPBACK, self.port, timeout=30)
         try:
-            conn.request("POST", "/mcp", json.dumps(data), self.headers)
+            conn.request("POST", self.path, json.dumps(data), self.headers)
             response = conn.getresponse()
             if response.status not in (200, 202, 204):
                 raise ConnectionError(f"MCP HTTP {response.status}")
@@ -340,7 +398,7 @@ class Mcp:
             return
         conn = http.client.HTTPConnection(LOOPBACK, self.port, timeout=3)
         try:
-            conn.request("DELETE", "/mcp", headers=self.headers)
+            conn.request("DELETE", self.path, headers=self.headers)
             conn.getresponse().read()
         except (OSError, http.client.HTTPException):
             pass
@@ -366,13 +424,15 @@ def free_port():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("list", "create", "enable-plugins", "install-sdk", "status", "connect", "call"))
+    parser.add_argument("action", choices=("list", "create", "enable-plugins", "install-sdk", "status", "setup-codex", "connect", "call"))
     parser.add_argument("project", nargs="?")
     parser.add_argument("tool", nargs="?")
     parser.add_argument("--engine")
     parser.add_argument("--cloud-avatars", action="store_true", help="require the SDK's Cloud Avatars editor module")
     parser.add_argument("--require-release", action="store_true", help=f"require SDK release {SDK_RELEASE}")
     parser.add_argument("--archive", type=Path, help="install-sdk only: verify and install a cached release ZIP")
+    parser.add_argument("--port", type=int, help="setup-codex only: choose the project's persistent MCP port")
+    parser.add_argument("--offscreen", action="store_true", help="open a new setup or connect editor with offscreen rendering")
     parser.add_argument("--enable-plugin", action="append", default=[], metavar="NAME",
                         help="enable an installed editor dependency in the project; repeat for multiple plugins")
     args = parser.parse_args()
@@ -382,14 +442,18 @@ def main():
         parser.error("enable-plugins requires at least one --enable-plugin NAME")
     if args.archive is not None and args.action != "install-sdk":
         parser.error("--archive applies only to install-sdk")
-    if args.require_release and args.action not in ("status", "install-sdk", "connect", "call"):
-        parser.error("--require-release applies to status, install-sdk, connect, or call")
+    if args.port is not None and (args.action != "setup-codex" or not 0 < args.port <= 65535):
+        parser.error("--port requires setup-codex and a port from 1 to 65535")
+    if args.offscreen and args.action not in ("setup-codex", "connect"):
+        parser.error("--offscreen applies only to setup-codex or connect")
+    if args.require_release and args.action not in ("status", "install-sdk", "setup-codex", "connect", "call"):
+        parser.error("--require-release applies to status, install-sdk, setup-codex, connect, or call")
     if args.action == "list":
         return editors()
     if not args.project or Path(args.project).suffix.lower() != ".uproject":
         raise ValueError("Pass the selected .uproject path.")
     project = Path(args.project).resolve()
-    with setup_lock(project) if args.action in ("connect", "install-sdk", "create", "enable-plugins") else nullcontext():
+    with setup_lock(project) if args.action in ("connect", "setup-codex", "install-sdk", "create", "enable-plugins") else nullcontext():
         return run_project(args, project)
 
 
@@ -417,10 +481,14 @@ def run_project(args, project):
     cloud_avatars = any(m.get("Name") == "ConvaiAvatarStudioEditor" for m in descriptor.get("Modules", []))
     matches_release = sdk_version == SDK_RELEASE
     compatible = skill and (not args.cloud_avatars or cloud_avatars) and (not args.require_release or matches_release)
+    native_setup = False
+    if installed and args.action in ("status", "setup-codex", "connect"):
+        header = installed / "Source/ConvaiEditor/Public/Services/Mcp/ConvaiMcpSetup.h"
+        native_setup = header.is_file() and b"ApplyRequestedCodexTransport(" in header.read_bytes()
     if args.action == "status":
         return {"project": str(project), "engine": str(engine), "pid": pid, "sdk": str(installed) if installed else None,
                 "sdkVersion": sdk_version, "supportedRelease": SDK_RELEASE, "compatible": compatible,
-                "quickStartAsset": skill, "cloudAvatars": cloud_avatars}
+                "quickStartAsset": skill, "cloudAvatars": cloud_avatars, "nativeCodexSetup": native_setup}
     if args.action == "install-sdk":
         if compatible:
             return {"reused": str(installed)}
@@ -434,29 +502,63 @@ def run_project(args, project):
                          f"Use install-sdk with --require-release to select {SDK_RELEASE}.")
     if not compatible:
         raise ValueError("Install a compatible Convai SDK with the requested capabilities before connecting.")
+    endpoint = codex_endpoint(project)
+    setup_request = None
+    if args.action == "setup-codex":
+        if not native_setup:
+            raise ValueError("This SDK exposes persistent setup in Convai Settings > Set Up AI Coding (MCP). "
+                             "Select Codex there, then use connect to verify this project.")
+        if pid:
+            raise ValueError(f"Selected project is already open in editor PID {pid}. Use its Convai Settings > "
+                             "Set Up AI Coding (MCP) for persistent setup, or connect to the running project.")
+    if args.action == "setup-codex" or (args.action == "connect" and not pid and native_setup and endpoint is None):
+        setup_request = uuid.uuid4().hex
+    path = endpoint[1] if endpoint else "/mcp"
     launched = None
     if not pid:
-        if args.action != "connect":
+        if args.action not in ("connect", "setup-codex"):
             raise ValueError("Selected project is closed. Connect first.")
-        port = free_port()
-        launched = subprocess.Popen([str(exe), str(project), "-EnablePlugins=" + ",".join(PLUGINS),
-                                     "-ModelContextProtocolStartServer", f"-ModelContextProtocolPort={port}"],
+        if setup_request:
+            launch_args = [f"-ConvaiSetupCodexMcp={setup_request}", "-EnablePlugins=" + ",".join((*PLUGINS, "Terminal"))]
+            requested_port = getattr(args, "port", None)
+            if requested_port is not None:
+                if endpoint and endpoint[0] != requested_port:
+                    raise ValueError("The requested port differs from the existing project Codex configuration.")
+                launch_args.append(f"-ModelContextProtocolPort={requested_port}")
+            elif endpoint is None:
+                launch_args.append(f"-ConvaiSetupAvailablePort={free_port()}")
+            else:
+                launch_args.append(f"-ModelContextProtocolPort={endpoint[0]}")
+        else:
+            port = endpoint[0] if endpoint else free_port()
+            launch_args = ["-ModelContextProtocolStartServer"]
+            if not endpoint:
+                launch_args.extend(("-EnablePlugins=" + ",".join(PLUGINS), f"-ModelContextProtocolPort={port}"))
+        if getattr(args, "offscreen", False):
+            launch_args.append("-RenderOffscreen")
+        launched = subprocess.Popen([str(exe), str(project), *launch_args],
                                     cwd=project.parent)
         pid = launched.pid
     deadline = time.monotonic() + (180 if launched else 0)
+    if setup_request:
+        endpoint = wait_native_setup(project, launched, setup_request, deadline)
+        path = endpoint[1]
     timed_out_port = None
     while True:
         if launched and launched.poll() is not None:
             raise ValueError("Editor exited during startup. Inspect the selected project's startup log.")
-        candidates = [port] if launched else ports(project)
-        if editor and editor.get("launchPort") and editor["launchPort"] not in candidates:
+        if endpoint:
+            candidates = [endpoint[0]]
+        else:
+            candidates = [port] if launched else ports(project)
+        if not endpoint and editor and editor.get("launchPort") and editor["launchPort"] not in candidates:
             candidates.append(editor["launchPort"])
         owned = addresses(pid) if candidates else set()
         for candidate in candidates:
             if candidate not in owned:
                 continue
             try:
-                client = Mcp(candidate)
+                client = Mcp(candidate, path)
             except TimeoutError:
                 timed_out_port = candidate
                 continue
@@ -475,7 +577,7 @@ def run_project(args, project):
                         raise
                     continue
                 if instructions:
-                    return {"project": str(project), "pid": pid, "port": candidate, "instructions": instructions}
+                    return {"project": str(project), "pid": pid, "port": candidate, "path": path, "instructions": instructions}
             if not launched:
                 raise ValueError("ConvaiQuickStart is unavailable. Check the project's enabled toolsets and asset discovery.")
         if time.monotonic() >= deadline:
@@ -484,6 +586,10 @@ def run_project(args, project):
     if timed_out_port is not None:
         raise ValueError(f"Selected editor PID {pid} already owns port {timed_out_port} but timed out during MCP initialization. "
                          "Check the selected editor for a pending dialog or operation, let it finish and retry the same connection.")
+    if endpoint:
+        raise ValueError(f"Selected editor PID {pid} has no verified MCP listener at the project's configured "
+                         f"port {endpoint[0]} and path {path}. Check the selected editor's Model Context Protocol "
+                         "port and URL path, then use Convai Settings > Set Up AI Coding (MCP) and reconnect.")
     raise ValueError(f"Selected editor PID {pid} has no verified MCP route. In that editor's Cmd field run "
                      f"ModelContextProtocol.StartServer {free_port()}, then connect again. Check plugin enablement if the command is unavailable.")
 

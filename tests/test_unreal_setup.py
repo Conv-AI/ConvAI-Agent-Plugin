@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from argparse import Namespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 SCRIPT = Path(__file__).resolve().parents[1] / "shared/skills/convai-unreal-setup/scripts/unreal.py"
@@ -114,6 +114,124 @@ class UnrealSetupTests(unittest.TestCase):
                     patch.object(setup, "free_port", side_effect=AssertionError):
                 with self.assertRaisesRegex(ValueError, "already owns port 2345"):
                     setup.run_project(args, project)
+
+    def test_reuses_native_project_endpoint_and_requires_selected_pid_ownership(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = root / "Project.uproject"
+            config = root / ".codex/config.toml"
+            config.parent.mkdir()
+            config.write_text('[mcp_servers.unreal-mcp]\nurl = "http://127.0.0.1:9001/editor"\n')
+            sdk = root / "Plugins/ConvAI"
+            skill = sdk / "Content/Skills/ConvaiQuickStart.uasset"
+            skill.parent.mkdir(parents=True)
+            skill.touch()
+            (sdk / "ConvAI.uplugin").write_text("{}")
+            args = Namespace(action="connect", engine=None, cloud_avatars=False, require_release=False)
+            with patch.object(setup, "selected_engine", return_value=(root, root / "UnrealEditor.exe")), \
+                    patch.object(setup, "chosen") as chosen, patch.object(setup, "addresses") as addresses, \
+                    patch.object(setup, "Mcp") as client, patch.object(setup.subprocess, "Popen") as launch, \
+                    patch.object(setup, "free_port", side_effect=AssertionError):
+                chosen.return_value = {"pid": 42, "launchPort": 9999}
+                addresses.return_value = {9999}
+                with self.assertRaisesRegex(ValueError, "configured port 9001"):
+                    setup.run_project(args, project)
+                addresses.assert_called_once_with(42)
+                client.assert_not_called()
+                launch.assert_not_called()
+                chosen.return_value = None
+                launch.return_value.pid = 43
+                launch.return_value.poll.return_value = None
+                addresses.return_value = {9001}
+                client.return_value.quick_start.return_value = "Ready"
+                result = setup.run_project(args, project)
+                self.assertEqual((result["port"], result["path"], result["pid"]), (9001, "/editor", 43))
+                addresses.assert_called_with(43)
+                client.assert_called_once_with(9001, "/editor")
+                launch.assert_called_once_with([str(root / "UnrealEditor.exe"), str(project),
+                                                "-ModelContextProtocolStartServer"], cwd=root)
+
+    def test_codex_endpoint_accepts_only_project_loopback_transport(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp, "Guide.uproject")
+            config = project.parent / ".codex/config.toml"
+            config.parent.mkdir()
+            config.write_text('[mcp_servers.other]\nurl = "https://example.invalid"\n')
+            self.assertIsNone(setup.codex_endpoint(project))
+            for url in ("http://example.invalid:8000/mcp", "http://127.0.0.1:65536/mcp",
+                        "http://127.0.0.1:8000/mcp?token=private"):
+                config.write_text('[mcp_servers.unreal-mcp]\nurl = ' + json.dumps(url))
+                with self.subTest(url=url), self.assertRaisesRegex(ValueError, "loopback"):
+                    setup.codex_endpoint(project)
+
+    def test_native_setup_uses_sdk_receipt_and_verifies_live_project(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = root / "Demo.uproject"
+            sdk = root / "Plugins/ConvAI"
+            skill = sdk / "Content/Skills/ConvaiQuickStart.uasset"
+            skill.parent.mkdir(parents=True)
+            skill.touch()
+            (sdk / "ConvAI.uplugin").write_text("{}")
+            args = Namespace(action="setup-codex", engine=None, cloud_avatars=False, require_release=False,
+                             port=None, offscreen=True)
+            editor = Mock(pid=51)
+            editor.poll.return_value = None
+            log = root / "Saved/Logs/Demo.log"
+            log.parent.mkdir(parents=True)
+            log.write_text("ConvaiMcp: Codex transport stale configured.\n")
+
+            def start(argv, cwd):
+                self.assertEqual(cwd, root)
+                self.assertEqual(argv[1], str(project))
+                if config.exists() or args.port is not None:
+                    self.assertIn("-ModelContextProtocolPort=9333", argv)
+                else:
+                    self.assertIn("-ConvaiSetupAvailablePort=9333", argv)
+                self.assertIn("-RenderOffscreen", argv)
+                self.assertIn("-EnablePlugins=ConvAI,ModelContextProtocol,AllToolsets,Terminal", argv)
+                request = next(a.split("=")[1] for a in argv if a.startswith("-ConvaiSetupCodexMcp="))
+                config.parent.mkdir(exist_ok=True)
+                config.write_text('[mcp_servers.unreal-mcp]\nurl = "http://127.0.0.1:9333/editor"\n')
+                with log.open("a") as stream:
+                    stream.write(f"ConvaiMcp: Codex transport {request} configured.\n")
+                return editor
+
+            config = root / ".codex/config.toml"
+            with patch.object(setup, "selected_engine", return_value=(root, root / "UnrealEditor.exe")), \
+                    patch.object(setup, "chosen", return_value=None) as chosen, \
+                    patch.object(setup, "addresses", return_value={9333}) as owned, \
+                    patch.object(setup, "free_port", return_value=9333) as free, \
+                    patch.object(setup.subprocess, "Popen", side_effect=start) as launch, patch.object(setup, "Mcp") as mcp:
+                with self.assertRaisesRegex(ValueError, "Set Up AI Coding"):
+                    setup.run_project(args, project)
+                header = sdk / "Source/ConvaiEditor/Public/Services/Mcp/ConvaiMcpSetup.h"
+                header.parent.mkdir(parents=True)
+                header.write_text("static void ApplyRequestedCodexTransport();")
+                chosen.return_value = {"pid": 50}
+                with self.assertRaisesRegex(ValueError, "already open"):
+                    setup.run_project(args, project)
+                launch.assert_not_called()
+                chosen.return_value = None
+                mcp.return_value.quick_start.return_value = "Verified"
+                args.action = "connect"  # A new capable project takes the same native route automatically.
+                self.assertEqual(setup.run_project(args, project), {
+                    "project": str(project), "port": 9333, "path": "/editor", "pid": 51, "instructions": "Verified"})
+                launch.assert_called_once()
+                owned.assert_called_once_with(51)
+                mcp.assert_called_once_with(9333, "/editor")
+                args.action = "setup-codex"
+                self.assertEqual(setup.run_project(args, project)["port"], 9333)
+                args.port = 9333
+                self.assertEqual(setup.run_project(args, project)["port"], 9333)
+                args.port = 9555
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    setup.run_project(args, project)
+                free.assert_called_once()
+                with log.open("a") as stream:
+                    stream.write("ConvaiMcp: Codex transport current failed: Config could not be verified.\n")
+                with self.assertRaisesRegex(ValueError, "Config could not be verified"):
+                    setup.wait_native_setup(project, editor, "current", setup.time.monotonic() + 1)
 
     def test_requested_release_selects_project_override_for_older_engine_sdk(self):
         with tempfile.TemporaryDirectory() as temp:
