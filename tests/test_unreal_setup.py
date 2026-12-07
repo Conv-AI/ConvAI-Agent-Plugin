@@ -135,12 +135,57 @@ class UnrealSetupTests(unittest.TestCase):
                 for args.action in ("connect", "skills", "setup-codex", "call"):
                     with self.assertRaisesRegex(ValueError, "Ask the user"):
                         setup.run_project(args, project)
-                modal.assert_called_with(77)
+                modal.assert_called_with(77, project)
                 client.assert_not_called()
                 launch.assert_not_called()
                 modal.return_value = None
                 args.action = "status"
                 self.assertNotIn("waitingForUser", setup.run_project(args, project))
+
+    def test_one_time_decline_requires_project_process_and_current_token(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp, "Guide.uproject")
+            token = "ab" * 16
+            folder = setup.prompt_directory(project)
+            folder.mkdir(parents=True)
+            pending = folder / f"77-{token}.pending"
+            request = pending.with_suffix(".decline")
+            ack = pending.with_suffix(".declined")
+            with patch.object(setup, "chosen", return_value={"pid": 77}):
+                other = folder / f"78-{token}.pending"
+                other.write_text(str(project))
+                pending.write_text(str(project.with_name("Other.uproject")))
+                self.assertIsNone(setup.animation_repair_prompt(project, 77))
+                with self.assertRaisesRegex(ValueError, "no longer pending"):
+                    setup.decline_animation_repair(project, token)
+                self.assertFalse(request.exists())
+                pending.write_text(str(project), encoding="utf-8-sig")
+                self.assertEqual(setup.animation_repair_prompt(project, 77), token)
+                with self.assertRaisesRegex(ValueError, "no longer pending"):
+                    setup.decline_animation_repair(project, "cd" * 16)
+                self.assertTrue(pending.is_file())
+
+                def editor_declines(_):
+                    self.assertEqual(request.read_text(encoding="utf-8-sig"), str(project))
+                    request.rename(ack)
+
+                with patch.object(setup.time, "sleep", side_effect=editor_declines):
+                    result = setup.decline_animation_repair(project, token)
+                self.assertEqual(result["result"], "declined")
+                self.assertFalse(pending.exists())
+                self.assertTrue(other.is_file())
+
+    def test_missing_ack_never_reports_a_successful_decline(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp, "Guide.uproject")
+            folder = setup.prompt_directory(project)
+            folder.mkdir(parents=True)
+            token = "ab" * 16
+            (folder / f"77-{token}.pending").write_text(str(project))
+            with patch.object(setup, "chosen", return_value={"pid": 77}), \
+                    patch.object(setup.time, "monotonic", side_effect=[0, 15]):
+                with self.assertRaisesRegex(ValueError, "has not acknowledged"):
+                    setup.decline_animation_repair(project, token)
 
     def test_reuses_native_project_endpoint_and_requires_selected_pid_ownership(self):
         with tempfile.TemporaryDirectory() as temp:

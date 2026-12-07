@@ -32,10 +32,10 @@ DIGEST = "4c9da63550173b7c48fbd9a41eaa0e0cbf0776aefa0a157c23f2b2d147437cd3"
 REPAIR_TITLE = "Convai MetaHuman Animations"
 
 
-def pending_editor_decision(pid):
-    """Identify a known modal on this desktop by title and owning editor. Read only."""
+def repair_window_open(pid):
+    """Recognize this project's legacy Slate prompt on the current Windows desktop."""
     if os.name != "nt" or not pid:
-        return None
+        return False
     user32 = ctypes.windll.user32
     find = user32.FindWindowExW
     find.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
@@ -47,10 +47,64 @@ def pending_editor_decision(pid):
     while window := find(None, window, "UnrealWindow", REPAIR_TITLE):
         owner = wintypes.DWORD()
         if get_owner(window, ctypes.byref(owner)) and owner.value == pid:
-            return (f'Editor PID {pid} is waiting at "{REPAIR_TITLE}". Ask the user to choose Yes '
-                    'to update the animation assets, No to defer this time, or to leave the dialog open. '
-                    'Wait for their answer. Reconnect to this editor after the dialog closes.')
+            return True
+    return False
+
+
+def prompt_directory(project):
+    return project.parent / "Saved/ConvaiEditor/RetargetPose"
+
+
+def animation_repair_prompt(project, pid):
+    """Return the current editor's one-use prompt token from the SDK."""
+    if not pid:
+        return None
+    candidates = []
+    for marker in prompt_directory(project).glob(f"{pid}-*.pending"):
+        token = marker.stem.partition("-")[2]
+        if not re.fullmatch(r"[0-9a-f]{32}", token):
+            continue
+        try:
+            owner = Path(marker.read_text(encoding="utf-8-sig").strip())
+        except FileNotFoundError:  # The user answered in Unreal while we were reading.
+            continue
+        if owner.is_absolute() and owner == project:
+            candidates.append(token)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def pending_editor_decision(pid, project):
+    if animation_repair_prompt(project, pid) or repair_window_open(pid):
+        return (f'Editor PID {pid} is waiting at "{REPAIR_TITLE}". Ask the user to choose Yes '
+                'to update the animation assets, No to defer this time, or to leave the dialog open. '
+                'Wait for their answer. Reconnect to this editor after the dialog closes.')
     return None
+
+
+def decline_animation_repair(project, token):
+    editor = chosen(project)
+    if not editor or not token or not re.fullmatch(r"[0-9a-f]{32}", token):
+        raise ValueError("Pass the open project and the exact animationRepairPrompt token from status.")
+    pid = editor["pid"]
+    base = prompt_directory(project) / f"{pid}-{token}"
+    pending = base.with_suffix(".pending")
+    request = base.with_suffix(".decline")
+    ack = base.with_suffix(".declined")
+    if not ack.exists() and not request.exists():
+        if animation_repair_prompt(project, pid) != token:
+            raise ValueError("This prompt is no longer pending in the selected editor. Check status again.")
+        try:
+            pending.rename(request)
+        except FileNotFoundError:
+            if not request.exists() and not ack.exists():
+                raise ValueError("The dialog changed before the decline was submitted. Check status again.") from None
+    deadline = time.monotonic() + 12
+    while not ack.exists():
+        if time.monotonic() >= deadline:
+            raise ValueError("The SDK has not acknowledged this one-time decline. Check the selected editor before retrying.")
+        time.sleep(0.1)
+    ack.unlink(missing_ok=True)
+    return {"project": str(project), "pid": pid, "prompt": token, "result": "declined"}
 
 
 def powershell(code):
@@ -332,7 +386,7 @@ def wait_native_setup(project, process, request, deadline):
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise ValueError("Editor exited during native Codex setup. Inspect the selected project's startup log.")
-        if waiting := pending_editor_decision(process.pid):
+        if waiting := pending_editor_decision(process.pid, project):
             raise ValueError(waiting)
         if log.is_file():
             with log.open("rb") as stream:
@@ -502,7 +556,8 @@ def replacement_port(old):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("list", "create", "enable-plugins", "install-sdk", "status", "setup-codex", "connect", "skills", "call"))
+    parser.add_argument("action", choices=("list", "create", "enable-plugins", "install-sdk", "status", "setup-codex",
+                                           "connect", "skills", "call", "decline-animation-repair"))
     parser.add_argument("project", nargs="?")
     parser.add_argument("tool", nargs="?")
     parser.add_argument("--engine")
@@ -510,12 +565,15 @@ def main():
     parser.add_argument("--require-release", action="store_true", help=f"require SDK release {SDK_RELEASE}")
     parser.add_argument("--archive", type=Path, help="install-sdk only: verify and install a cached release ZIP")
     parser.add_argument("--port", type=int, help="setup-codex only: choose the project's persistent MCP port")
+    parser.add_argument("--prompt", help="decline-animation-repair only: one-time prompt token from status")
     parser.add_argument("--offscreen", action="store_true", help="open a new setup or connect editor with offscreen rendering")
     parser.add_argument("--skill", action="append", default=[], metavar="CLASS_PATH",
                         help="skills only: read instructions for a class path from the live skill catalog; repeatable")
     parser.add_argument("--enable-plugin", action="append", default=[], metavar="NAME",
                         help="enable an installed editor dependency in the project; repeat for multiple plugins")
     args = parser.parse_args()
+    if bool(args.prompt) != (args.action == "decline-animation-repair"):
+        parser.error("decline-animation-repair requires --prompt from the selected project's status")
     if args.enable_plugin and args.action not in ("create", "enable-plugins"):
         parser.error("--enable-plugin applies only to create or enable-plugins")
     if args.action == "enable-plugins" and not args.enable_plugin:
@@ -540,6 +598,8 @@ def main():
 
 
 def run_project(args, project):
+    if args.action == "decline-animation-repair":
+        return decline_animation_repair(project, args.prompt)
     if args.action == "create":
         return create(project, args.enable_plugin, args.engine)
     engine, exe = selected_engine(project, args.engine)
@@ -574,8 +634,10 @@ def run_project(args, project):
         status = {"project": str(project), "engine": str(engine), "pid": pid, "sdk": str(installed) if installed else None,
                   "sdkVersion": sdk_version, "supportedRelease": SDK_RELEASE, "compatible": compatible,
                   "quickStartAsset": skill, "cloudAvatars": cloud_avatars, "nativeCodexSetup": native_setup}
-        if waiting := pending_editor_decision(pid):
+        if waiting := pending_editor_decision(pid, project):
             status["waitingForUser"] = waiting
+            if token := animation_repair_prompt(project, pid):
+                status["animationRepairPrompt"] = token
         return status
     if args.action == "install-sdk":
         if compatible:
@@ -590,7 +652,7 @@ def run_project(args, project):
                          f"Use install-sdk with --require-release to select {SDK_RELEASE}.")
     if not compatible:
         raise ValueError("Install a compatible Convai SDK with the requested capabilities before connecting.")
-    if waiting := pending_editor_decision(pid):
+    if waiting := pending_editor_decision(pid, project):
         raise ValueError(waiting)
     endpoint = codex_endpoint(project)
     setup_request = None
@@ -662,7 +724,7 @@ def run_project(args, project):
             try:
                 client = Mcp(candidate, path)
             except TimeoutError:
-                if waiting := pending_editor_decision(pid):
+                if waiting := pending_editor_decision(pid, project):
                     raise ValueError(waiting)
                 timed_out_port = candidate
                 continue
@@ -690,7 +752,7 @@ def run_project(args, project):
                 raise ValueError("ConvaiQuickStart is unavailable. Check the project's enabled toolsets and asset discovery.")
         if time.monotonic() >= deadline:
             break
-        if waiting := pending_editor_decision(pid):
+        if waiting := pending_editor_decision(pid, project):
             raise ValueError(waiting)
         time.sleep(2)
     if timed_out_port is not None:
