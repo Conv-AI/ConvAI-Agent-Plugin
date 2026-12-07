@@ -16,9 +16,9 @@ Every change here is written to the user's Convai account. Confirm before writin
 
 ## Before any write
 
-1. **Identify the target.** For edits, resolve the agent with `list_characters` / `get_character` and state its name and ID.
-2. **Read current state first** with `get_character` (and the relevant `get_narrative_*` / `get_function` tool) so the change is computed against what is saved now.
-3. **Show the material change** - the fields that will change, old versus new - and get the user's go-ahead. The host's tool-approval prompt is the final confirmation; do not bypass it.
+1. **Identify the target.** For creation, resolve the workspace and follow the requested brief. An explicit request for a new agent calls for a new ID even when a similar agent exists. For edits, resolve the existing agent with `list_characters` / `get_character` and state its name and ID.
+2. **Read current state before editing.** Use `get_character` and the relevant narrative or function reads to identify the fields the user wants to change.
+3. **Confirm the write.** Show the proposed fields for a new agent or the changed fields for an edit, and get the user's go-ahead. The host's tool-approval prompt is the final confirmation; do not bypass it.
 
 ## Create
 
