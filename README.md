@@ -35,8 +35,9 @@ With UE 5.8 installed, tell Codex what you want to build or change. Choose an
 open project, a project on disk, or a folder for a new one. The setup skill
 checks the SDK, connects to the selected editor, and reads its ConvaiQuickStart.
 Codex can then discover that editor's tools and use them to work on your project.
-Unreal handles runtime sign-in in its Convai window. If an open editor requires
-a plugin restart, save your work and restart it when prompted.
+For voice, Codex asks you to finish sign-in in Unreal’s Convai window and
+continues building while you do. If an open editor requires a plugin restart,
+save your work and restart it when prompted.
 
 To test the local OpenAI package before publication, run `python scripts/build.py --local-codex`,
 then `codex plugin marketplace add .` and
