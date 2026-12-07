@@ -117,6 +117,31 @@ class UnrealSetupTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "already owns port 2345"):
                     setup.run_project(args, project)
 
+    def test_selected_editor_modal_is_reported_before_reconnect(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp, "Guide.uproject")
+            sdk_dir = project.parent / "Plugins/ConvAI"
+            skill = sdk_dir / "Content/Skills/ConvaiQuickStart.uasset"
+            skill.parent.mkdir(parents=True)
+            skill.touch()
+            (sdk_dir / "ConvAI.uplugin").write_text("{}")
+            args = Namespace(action="status", engine=None, cloud_avatars=False, require_release=False)
+            decision = "Ask the user to choose Yes or No, or leave the dialog open."
+            with patch.object(setup, "selected_engine", return_value=(Path(temp), None)), \
+                    patch.object(setup, "chosen", return_value={"pid": 77}), \
+                    patch.object(setup, "pending_editor_decision", return_value=decision) as modal, \
+                    patch.object(setup, "Mcp") as client, patch.object(setup.subprocess, "Popen") as launch:
+                self.assertEqual(setup.run_project(args, project)["waitingForUser"], decision)
+                for args.action in ("connect", "skills", "setup-codex", "call"):
+                    with self.assertRaisesRegex(ValueError, "Ask the user"):
+                        setup.run_project(args, project)
+                modal.assert_called_with(77)
+                client.assert_not_called()
+                launch.assert_not_called()
+                modal.return_value = None
+                args.action = "status"
+                self.assertNotIn("waitingForUser", setup.run_project(args, project))
+
     def test_reuses_native_project_endpoint_and_requires_selected_pid_ownership(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

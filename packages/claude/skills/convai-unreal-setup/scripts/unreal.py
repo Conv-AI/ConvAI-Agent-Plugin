@@ -29,6 +29,28 @@ ASSET = "Convai-UE5.8.zip"
 SDK_RELEASE = "4.0.0-beta.34"
 RELEASE = f"https://github.com/Conv-AI/Convai-UnrealEngine-SDK-V4/releases/download/{SDK_RELEASE}/"
 DIGEST = "4c9da63550173b7c48fbd9a41eaa0e0cbf0776aefa0a157c23f2b2d147437cd3"
+REPAIR_TITLE = "Convai MetaHuman Animations"
+
+
+def pending_editor_decision(pid):
+    """Identify a known modal on this desktop by title and owning editor. Read only."""
+    if os.name != "nt" or not pid:
+        return None
+    user32 = ctypes.windll.user32
+    find = user32.FindWindowExW
+    find.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    find.restype = wintypes.HWND
+    get_owner = user32.GetWindowThreadProcessId
+    get_owner.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    get_owner.restype = wintypes.DWORD
+    window = None
+    while window := find(None, window, "UnrealWindow", REPAIR_TITLE):
+        owner = wintypes.DWORD()
+        if get_owner(window, ctypes.byref(owner)) and owner.value == pid:
+            return (f'Editor PID {pid} is waiting at "{REPAIR_TITLE}". Ask the user to choose Yes '
+                    'to update the animation assets, No to defer this time, or to leave the dialog open. '
+                    'Wait for their answer. Reconnect to this editor after the dialog closes.')
+    return None
 
 
 def powershell(code):
@@ -310,6 +332,8 @@ def wait_native_setup(project, process, request, deadline):
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise ValueError("Editor exited during native Codex setup. Inspect the selected project's startup log.")
+        if waiting := pending_editor_decision(process.pid):
+            raise ValueError(waiting)
         if log.is_file():
             with log.open("rb") as stream:
                 stat = os.fstat(stream.fileno())
@@ -547,9 +571,12 @@ def run_project(args, project):
         native_setup = b"ApplyRequestedCodexTransport(" in contract
         can_move_port = b"ConvaiSetupMoveFromPort" in contract
     if args.action == "status":
-        return {"project": str(project), "engine": str(engine), "pid": pid, "sdk": str(installed) if installed else None,
-                "sdkVersion": sdk_version, "supportedRelease": SDK_RELEASE, "compatible": compatible,
-                "quickStartAsset": skill, "cloudAvatars": cloud_avatars, "nativeCodexSetup": native_setup}
+        status = {"project": str(project), "engine": str(engine), "pid": pid, "sdk": str(installed) if installed else None,
+                  "sdkVersion": sdk_version, "supportedRelease": SDK_RELEASE, "compatible": compatible,
+                  "quickStartAsset": skill, "cloudAvatars": cloud_avatars, "nativeCodexSetup": native_setup}
+        if waiting := pending_editor_decision(pid):
+            status["waitingForUser"] = waiting
+        return status
     if args.action == "install-sdk":
         if compatible:
             return {"reused": str(installed)}
@@ -563,6 +590,8 @@ def run_project(args, project):
                          f"Use install-sdk with --require-release to select {SDK_RELEASE}.")
     if not compatible:
         raise ValueError("Install a compatible Convai SDK with the requested capabilities before connecting.")
+    if waiting := pending_editor_decision(pid):
+        raise ValueError(waiting)
     endpoint = codex_endpoint(project)
     setup_request = None
     if args.action == "setup-codex":
@@ -633,6 +662,8 @@ def run_project(args, project):
             try:
                 client = Mcp(candidate, path)
             except TimeoutError:
+                if waiting := pending_editor_decision(pid):
+                    raise ValueError(waiting)
                 timed_out_port = candidate
                 continue
             except (OSError, ValueError, KeyError, http.client.HTTPException):
@@ -659,6 +690,8 @@ def run_project(args, project):
                 raise ValueError("ConvaiQuickStart is unavailable. Check the project's enabled toolsets and asset discovery.")
         if time.monotonic() >= deadline:
             break
+        if waiting := pending_editor_decision(pid):
+            raise ValueError(waiting)
         time.sleep(2)
     if timed_out_port is not None:
         raise ValueError(f"Selected editor PID {pid} already owns port {timed_out_port} but timed out during MCP initialization. "
