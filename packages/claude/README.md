@@ -2,6 +2,8 @@
 
 Create, edit, review and release [Convai](https://convai.com) conversational agents from Claude Code. Ask Claude to list your agents, write or generate a backstory, pick a voice and language, design narrative sections and triggers, connect existing knowledge documents, and compare or release agent versions.
 
+Some tools return text written by another AI model, not by Claude. Convai runs those models; see [Text written by other AI models](#text-written-by-other-ai-models).
+
 ## Install
 
 ```text
@@ -27,6 +29,17 @@ The plugin contains only skills (Markdown instructions) and one remote MCP serve
 - **Sign-in**: OAuth 2.1 with PKCE through `https://login.convai.com`. Claude identifies itself with its Client ID Metadata Document, so the plugin ships no client ID, key or other credential; Claude stores the issued token.
 - **Scopes requested**: `character:read`, `character:write`, `backstory:generate`, `chat-history:read`, `knowledge-bank:read`, `knowledge-bank:write`.
 - Changes are written to your Convai account. The plugin cannot upload or delete knowledge documents, run custom functions, or make purchases.
+
+## Text written by other AI models
+
+Most tools read or change your agent's settings. These tools instead pass your request to another AI model, and that model, not Claude, writes the text you get back:
+
+- **Backstory and starter-conversation generation** (`generate_character_backstory`, `generate_starter_conversation`): Convai sends your brief to a large language model from Google (Gemini, on Google Cloud Vertex AI) or OpenAI and returns the text that model writes.
+- **Test conversations with an agent** (`talk_to_character`, when your connection has the `character:interact` permission): the agent's reply is written by the language model selected for that agent. Convai offers models from OpenAI, Anthropic, Google and the Llama family; `list_supported_models` shows the ones available to your account.
+
+Convai (Convai Technologies Inc.) operates these services and calls the model providers on its own servers. Your prompts and the generated text are handled under Convai's [Privacy Policy](https://convai.com/privacy-policy).
+
+A generated backstory or starter conversation is not saved to an agent until you approve it. A test conversation is a real conversation turn and counts against your Convai usage.
 
 ## Support
 
