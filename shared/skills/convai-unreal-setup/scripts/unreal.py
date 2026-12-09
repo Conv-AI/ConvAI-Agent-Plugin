@@ -55,6 +55,14 @@ def prompt_directory(project):
     return project.parent / "Saved/ConvaiEditor/RetargetPose"
 
 
+def marker_matches_project(marker, project):
+    try:
+        owner = Path(marker.read_text(encoding="utf-8-sig").strip())
+    except FileNotFoundError:
+        return False
+    return owner.is_absolute() and owner == project
+
+
 def animation_repair_prompt(project, pid):
     """Return the current editor's one-use prompt token from the SDK."""
     if not pid:
@@ -64,11 +72,7 @@ def animation_repair_prompt(project, pid):
         token = marker.stem.partition("-")[2]
         if not re.fullmatch(r"[0-9a-f]{32}", token):
             continue
-        try:
-            owner = Path(marker.read_text(encoding="utf-8-sig").strip())
-        except FileNotFoundError:  # The user answered in Unreal while we were reading.
-            continue
-        if owner.is_absolute() and owner == project:
+        if marker_matches_project(marker, project):
             candidates.append(token)
     return candidates[0] if len(candidates) == 1 else None
 
@@ -81,30 +85,56 @@ def pending_editor_decision(pid, project):
     return None
 
 
-def decline_animation_repair(project, token):
+def answer_animation_repair(project, token, choice):
+    if choice not in ("yes", "no"):
+        raise ValueError("Choose yes or no for this occurrence.")
     editor = chosen(project)
     if not editor or not token or not re.fullmatch(r"[0-9a-f]{32}", token):
         raise ValueError("Pass the open project and the exact animationRepairPrompt token from status.")
     pid = editor["pid"]
     base = prompt_directory(project) / f"{pid}-{token}"
     pending = base.with_suffix(".pending")
-    request = base.with_suffix(".decline")
-    ack = base.with_suffix(".declined")
-    if not ack.exists() and not request.exists():
+    repair = choice == "yes"
+    request = base.with_suffix(".accept" if repair else ".decline")
+    ack = base.with_suffix(".repaired" if repair else ".declined")
+    progress = base.with_suffix(".repairing")
+    if not ack.exists() and not request.exists() and not (repair and progress.exists()):
         if animation_repair_prompt(project, pid) != token:
             raise ValueError("This prompt is no longer pending in the selected editor. Check status again.")
+        if repair and not marker_matches_project(base.with_suffix(".can-accept"), project):
+            raise ValueError("This running SDK supports Yes only in the native dialog. The prompt is still open.")
         try:
             pending.rename(request)
         except FileNotFoundError:
-            if not request.exists() and not ack.exists():
-                raise ValueError("The dialog changed before the decline was submitted. Check status again.") from None
+            if not (request.exists() or ack.exists() or (repair and progress.exists())):
+                raise ValueError("The dialog changed before the answer was submitted. Check status again.") from None
+    result = {"project": str(project), "pid": pid, "prompt": token}
     deadline = time.monotonic() + 12
     while not ack.exists():
         if time.monotonic() >= deadline:
-            raise ValueError("The SDK has not acknowledged this one-time decline. Check the selected editor before retrying.")
+            if repair and marker_matches_project(progress, project):
+                return {**result, "result": "repairing", "next": "Repeat the same command to read the saved counts."}
+            raise ValueError("The SDK has not acknowledged this answer. Check the selected editor before retrying.")
         time.sleep(0.1)
+    if repair:
+        counts = json.loads(ack.read_text(encoding="utf-8-sig"))
+        if not isinstance(counts, dict) or not all(type(counts.get(k)) is int and counts[k] >= 0
+                                                   for k in ("fixed", "failed", "checked")):
+            raise ValueError("The SDK repair report has invalid counts.")
+        if counts["fixed"] + counts["failed"] > counts["checked"]:
+            raise ValueError("The SDK repair report has inconsistent counts.")
+        result.update(result="partial" if counts["failed"] else "repaired",
+                      fixed=counts["fixed"], failed=counts["failed"], checked=counts["checked"])
+    else:
+        if not marker_matches_project(ack, project):
+            raise ValueError("The SDK decline acknowledgment belongs to another project.")
+        result["result"] = "declined"
     ack.unlink(missing_ok=True)
-    return {"project": str(project), "pid": pid, "prompt": token, "result": "declined"}
+    return result
+
+
+def decline_animation_repair(project, token):
+    return answer_animation_repair(project, token, "no")
 
 
 def powershell(code):
@@ -557,7 +587,7 @@ def replacement_port(old):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("list", "create", "enable-plugins", "install-sdk", "status", "setup-codex",
-                                           "connect", "skills", "call", "decline-animation-repair"))
+                                           "connect", "skills", "call", "answer-animation-repair", "decline-animation-repair"))
     parser.add_argument("project", nargs="?")
     parser.add_argument("tool", nargs="?")
     parser.add_argument("--engine")
@@ -565,15 +595,19 @@ def main():
     parser.add_argument("--require-release", action="store_true", help=f"require SDK release {SDK_RELEASE}")
     parser.add_argument("--archive", type=Path, help="install-sdk only: verify and install a cached release ZIP")
     parser.add_argument("--port", type=int, help="setup-codex only: choose the project's persistent MCP port")
-    parser.add_argument("--prompt", help="decline-animation-repair only: one-time prompt token from status")
+    parser.add_argument("--prompt", help="one-time animation repair prompt token from status")
+    parser.add_argument("--choice", choices=("yes", "no"), help="answer-animation-repair only: the user's choice")
     parser.add_argument("--offscreen", action="store_true", help="open a new setup or connect editor with offscreen rendering")
     parser.add_argument("--skill", action="append", default=[], metavar="CLASS_PATH",
                         help="skills only: read instructions for a class path from the live skill catalog; repeatable")
     parser.add_argument("--enable-plugin", action="append", default=[], metavar="NAME",
                         help="enable an installed editor dependency in the project; repeat for multiple plugins")
     args = parser.parse_args()
-    if bool(args.prompt) != (args.action == "decline-animation-repair"):
-        parser.error("decline-animation-repair requires --prompt from the selected project's status")
+    repair_actions = ("answer-animation-repair", "decline-animation-repair")
+    if bool(args.prompt) != (args.action in repair_actions):
+        parser.error("an animation repair answer requires --prompt from the selected project's status")
+    if bool(args.choice) != (args.action == "answer-animation-repair"):
+        parser.error("answer-animation-repair requires --choice yes or no")
     if args.enable_plugin and args.action not in ("create", "enable-plugins"):
         parser.error("--enable-plugin applies only to create or enable-plugins")
     if args.action == "enable-plugins" and not args.enable_plugin:
@@ -593,11 +627,14 @@ def main():
     if not args.project or Path(args.project).suffix.lower() != ".uproject":
         raise ValueError("Pass the selected .uproject path.")
     project = Path(args.project).resolve()
-    with setup_lock(project) if args.action in ("connect", "setup-codex", "install-sdk", "create", "enable-plugins") else nullcontext():
+    locked = ("connect", "setup-codex", "install-sdk", "create", "enable-plugins", *repair_actions)
+    with setup_lock(project) if args.action in locked else nullcontext():
         return run_project(args, project)
 
 
 def run_project(args, project):
+    if args.action == "answer-animation-repair":
+        return answer_animation_repair(project, args.prompt, args.choice)
     if args.action == "decline-animation-repair":
         return decline_animation_repair(project, args.prompt)
     if args.action == "create":
@@ -638,6 +675,9 @@ def run_project(args, project):
             status["waitingForUser"] = waiting
             if token := animation_repair_prompt(project, pid):
                 status["animationRepairPrompt"] = token
+                base = prompt_directory(project) / f"{pid}-{token}"
+                status["animationRepairCliChoices"] = (["yes", "no"] if marker_matches_project(
+                    base.with_suffix(".can-accept"), project) else ["no"])
         return status
     if args.action == "install-sdk":
         if compatible:

@@ -187,6 +187,48 @@ class UnrealSetupTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "has not acknowledged"):
                     setup.decline_animation_repair(project, token)
 
+    def test_yes_requires_a_capability_from_the_selected_project(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp, "Guide.uproject")
+            folder = setup.prompt_directory(project)
+            folder.mkdir(parents=True)
+            token = "ef" * 16
+            pending = folder / f"77-{token}.pending"
+            pending.write_text(str(project))
+            with patch.object(setup, "chosen", return_value={"pid": 77}):
+                for owner in (None, project.with_name("Other.uproject")):
+                    if owner:
+                        pending.with_suffix(".can-accept").write_text(str(owner))
+                    with self.assertRaisesRegex(ValueError, "native dialog"):
+                        setup.answer_animation_repair(project, token, "yes")
+                    self.assertTrue(pending.exists())
+
+    def test_yes_tracks_native_saves_and_partial_failures(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp, "Guide.uproject")
+            folder = setup.prompt_directory(project)
+            folder.mkdir(parents=True)
+            with patch.object(setup, "chosen", return_value={"pid": 77}):
+                for failed in (0, 1):
+                    token = str(failed) * 32
+                    base = folder / f"77-{token}"
+                    base.with_suffix(".pending").write_text(str(project))
+                    base.with_suffix(".can-accept").write_text(str(project))
+                    def begin_repair(_):
+                        base.with_suffix(".accept").rename(base.with_suffix(".repairing"))
+
+                    with patch.object(setup.time, "sleep", side_effect=begin_repair), \
+                            patch.object(setup.time, "monotonic", side_effect=[0, 1, 15]):
+                        result = setup.answer_animation_repair(project, token, "yes")
+                    self.assertEqual(result["result"], "repairing")
+                    counts = {"fixed": 2, "failed": failed, "checked": 3}
+                    base.with_suffix(".repaired").write_text(json.dumps(counts))
+                    base.with_suffix(".repairing").unlink()
+                    result = setup.answer_animation_repair(project, token, "yes")
+                    self.assertEqual(result["result"], "partial" if failed else "repaired")
+                    self.assertEqual(result["fixed"], 2)
+                    self.assertEqual(result["failed"], failed)
+
     def test_reuses_native_project_endpoint_and_requires_selected_pid_ownership(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

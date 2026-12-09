@@ -29,7 +29,9 @@ For downloaded Bridge content, check the configured library or the user's Docume
 
 ## If the editor stops responding
 
-Check this editor's status and startup log. For **Convai MetaHuman Animations**, Check where the active plugin is installed. Yes retargets and saves its animations for this project's skeleton. A shared installation affects other projects using it. No skips repair for this startup. Leave open waits for a decision. Continue work independent of this editor while the user decides. Only when the user chooses No and `status` supplies an `animationRepairPrompt` token can the CLI apply it with `decline-animation-repair "<project>" --prompt "<token>"`. Otherwise use the dialog.
+Check the selected editor's status and startup log. **Convai MetaHuman Animations** comes from the Convai plugin. Identify its installation. Yes retargets and saves animations for this project's skeleton. Shared installations affect other projects. No skips repair for this startup. Leave open waits. Ask the user and continue independent work.
+
+For an answer listed in `animationRepairCliChoices`, run `answer-animation-repair "<project>" --prompt "<token>" --choice yes` or use `--choice no`. Use this occurrence's `animationRepairPrompt` token. If repair is still running, repeat the same command for the saved and failed counts. Older SDKs may require the native dialog.
 
 ## Runtime sign-in
 
