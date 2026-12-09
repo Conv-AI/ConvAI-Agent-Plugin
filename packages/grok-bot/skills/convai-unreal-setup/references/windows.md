@@ -17,7 +17,7 @@ For a specific SDK release, compare status with the requested version. For “la
 
 ## Connect and author
 
-Use `setup-codex "<project>"` on a closed project for persistent setup when `nativeCodexSetup` is available. The SDK handles plugin enablement and port selection. Keep fixed ports intact. On older builds, `connect` can start a session server. Persistent setup is in **Convai Settings → Set Up AI Coding (MCP) → Codex**. For a running editor without a route, use its returned Cmd command. Let the user save and restart an editor they already had open.
+Use `setup-codex "<project>"` on a closed project for persistent setup when `nativeCodexSetup` is available. The SDK handles plugin enablement and port selection. Keep fixed ports intact. On older builds, `connect` can start a session server. Persistent setup is in **Convai Settings → Set Up AI Coding (MCP) → Codex**. For a running editor without a route, use its returned Cmd command. Let the user save and restart an editor they already had open. After reconnecting, verify that the requested plugin or toolset loaded in that project.
 
 `skills "<project>" --skill "<class path>"` reads instructions from the live catalog. Repeat `--skill` as needed. `call "<project>" list_toolsets` discovers native tools. Check the advertised schema before calling one.
 
@@ -25,11 +25,11 @@ Use `setup-codex "<project>"` on a closed project for persistent setup when `nat
 
 Create new maps with the Unreal level tool or the editor Python API, `unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).new_level("/Game/<map>")`. Use `new_level_from_template` for a template. Protect existing work before replacing the active level. Verify the named map on disk, place the requested actors, save, and reopen it to check their placement. Derive navigation bounds from the walkable area.
 
-For downloaded Bridge content, match the requested asset to its library metadata. Bridge exposes its export queue through the reflected `/Script/Bridge.BrowserBinding:ExportDataToMSPlugin` function via `call_method`. Use the installed importer's schema and verify the package and dependencies actually loaded.
+For downloaded Bridge content, check the configured library or the user's Documents/Megascans Library. Match the asset name and type in Downloaded/UAssets metadata to its installed files. Bridge exposes its export queue through the reflected `/Script/Bridge.BrowserBinding:ExportDataToMSPlugin` function via `call_method`. Use the installed importer's schema and verify the package and dependencies actually loaded.
 
 ## If the editor stops responding
 
-Check this editor's status and startup log. For **Convai MetaHuman Animations**, Yes saves repairs to the active plugin, possibly shared with other projects. No skips this startup. Leave open keeps the decision pending. Wait for the user's choice. Only when the user chooses No and `status` supplies an `animationRepairPrompt` token can the CLI apply it with `decline-animation-repair "<project>" --prompt "<token>"`. Otherwise use the dialog.
+Check this editor's status and startup log. For **Convai MetaHuman Animations**, Check where the active plugin is installed. Yes retargets and saves its animations for this project's skeleton. A shared installation affects other projects using it. No skips repair for this startup. Leave open waits for a decision. Continue work independent of this editor while the user decides. Only when the user chooses No and `status` supplies an `animationRepairPrompt` token can the CLI apply it with `decline-animation-repair "<project>" --prompt "<token>"`. Otherwise use the dialog.
 
 ## Runtime sign-in
 
