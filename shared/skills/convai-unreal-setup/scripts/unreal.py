@@ -735,9 +735,9 @@ def run_project(args, project):
                 launch_args.append(f"-ModelContextProtocolPort={endpoint[0]}")
         else:
             port = endpoint[0] if endpoint else free_port()
-            launch_args = ["-ModelContextProtocolStartServer"]
+            launch_args = ["-ModelContextProtocolStartServer", f"-ModelContextProtocolPort={port}"]
             if not endpoint:
-                launch_args.extend(("-EnablePlugins=" + ",".join(PLUGINS), f"-ModelContextProtocolPort={port}"))
+                launch_args.append("-EnablePlugins=" + ",".join(PLUGINS))
         if getattr(args, "offscreen", False):
             launch_args.append("-RenderOffscreen")
         launched = subprocess.Popen([str(exe), str(project), *launch_args],

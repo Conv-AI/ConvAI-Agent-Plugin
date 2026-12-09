@@ -264,7 +264,7 @@ class UnrealSetupTests(unittest.TestCase):
                 addresses.assert_called_with(43)
                 client.assert_called_once_with(9001, "/editor")
                 launch.assert_called_once_with([str(root / "UnrealEditor.exe"), str(project),
-                                                "-ModelContextProtocolStartServer"], cwd=root)
+                                                "-ModelContextProtocolStartServer", "-ModelContextProtocolPort=9001"], cwd=root)
 
     def test_codex_endpoint_accepts_only_project_loopback_transport(self):
         with tempfile.TemporaryDirectory() as temp:
