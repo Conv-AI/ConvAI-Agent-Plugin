@@ -18,6 +18,31 @@ spec.loader.exec_module(setup)
 
 
 class UnrealSetupTests(unittest.TestCase):
+    def test_startup_progress_is_scoped_fresh_and_redacted(self):
+        import datetime
+        import time
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder) / "Exhibit.uproject"
+            log = project.parent / "Saved/Logs/Exhibit.log"
+            log.parent.mkdir(parents=True)
+            now = time.time()
+            stamp = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y.%m.%d-%H.%M.%S:%f")[:-3]
+            log.write_text(f"[{stamp}][  0]LogStaticMesh: Display: Building static mesh private-asset-name\n")
+            self.assertEqual(set(setup.editor_progress(project, now)), {"activity", "lastProgressUtc"})
+            self.assertNotIn("private", str(setup.editor_progress(project, now)))
+            self.assertIsNone(setup.editor_progress(project, now + 125))
+            self.assertIsNone(setup.editor_progress(project.with_name("Another.uproject"), now))
+            log.write_text(f"[{stamp}][  0]LogNet: Display: connection active\n")
+            self.assertIsNone(setup.editor_progress(project, now))
+
+    def test_wait_extension_requires_recent_progress_and_is_bounded(self):
+        with patch.object(setup.time, "monotonic", return_value=2000), patch.object(setup, "editor_progress", return_value={"activity":"preparing Unreal assets"}):
+            self.assertTrue(setup.can_wait_for_editor(None, 1900))
+            self.assertFalse(setup.can_wait_for_editor(None, 1900, False))
+            self.assertFalse(setup.can_wait_for_editor(None, 100))
+        with patch.object(setup.time, "monotonic", return_value=2000), patch.object(setup, "editor_progress", return_value=None):
+            self.assertFalse(setup.can_wait_for_editor(None, 1900))
+
     def fake_plugin(self, directory, name):
         descriptor = directory / name / (name + ".uplugin")
         descriptor.parent.mkdir(parents=True)

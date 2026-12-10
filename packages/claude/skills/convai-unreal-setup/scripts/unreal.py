@@ -408,12 +408,49 @@ def codex_endpoint(project):
     return int(match[1]), match[2]
 
 
+def editor_progress(project, now=None):
+    """Return recent compilation activity without exposing raw log contents."""
+    import datetime
+    log = project.parent / "Saved/Logs" / (project.stem + ".log")
+    if not log.is_file() or log.resolve() != log:
+        return None
+    try:
+        with log.open("rb") as stream:
+            stream.seek(max(0, os.fstat(stream.fileno()).st_size - 65536))
+            recent = stream.read(65536).decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    now = time.time() if now is None else now
+    for line in reversed(recent):
+        match = re.match(r"^\[(\d{4}\.\d\d\.\d\d-\d\d\.\d\d\.\d\d:\d{3})\]\[\s*\d+\](Log\w+): (?:Display: )?(.+)", line)
+        if not match:
+            continue
+        try:
+            stamp = datetime.datetime.strptime(match[1], "%Y.%m.%d-%H.%M.%S:%f").replace(tzinfo=datetime.timezone.utc)
+        except ValueError:
+            continue
+        age = now - stamp.timestamp()
+        if age > 120:
+            break
+        if age < -5:
+            continue
+        category, detail = match[2], match[3]
+        if category in {"LogStaticMesh", "LogSkeletalMesh", "LogTexture", "LogAnimationCompression", "LogShaderCompilers", "LogMeshUtilities"} and re.search(r"\b(building|built|compil(?:e|ed|ing)|storing compressed|waiting for|clustering|encod(?:e|ing))\b", detail, re.I):
+            return {"activity": "preparing Unreal assets", "lastProgressUtc": stamp.isoformat()}
+    return None
+
+
+def can_wait_for_editor(project, deadline, allow_progress=True):
+    now = time.monotonic()
+    return now < deadline or (allow_progress and now < deadline + 1800 and bool(editor_progress(project)))
+
+
 def wait_native_setup(project, process, request, deadline):
     log = project.parent / "Saved/Logs" / (project.stem + ".log")
     marker = f"ConvaiMcp: Codex transport {request} ".encode()
     offset = 0
     identity = None
-    while time.monotonic() < deadline:
+    while can_wait_for_editor(project, deadline):
         if process.poll() is not None:
             raise ValueError("Editor exited during native Codex setup. Inspect the selected project's startup log.")
         if waiting := pending_editor_decision(process.pid, project):
@@ -671,6 +708,8 @@ def run_project(args, project):
         status = {"project": str(project), "engine": str(engine), "pid": pid, "sdk": str(installed) if installed else None,
                   "sdkVersion": sdk_version, "supportedRelease": SDK_RELEASE, "compatible": compatible,
                   "quickStartAsset": skill, "cloudAvatars": cloud_avatars, "nativeCodexSetup": native_setup}
+        if pid and (progress := editor_progress(project)):
+            status["editorProgress"] = progress
         if waiting := pending_editor_decision(pid, project):
             status["waitingForUser"] = waiting
             if token := animation_repair_prompt(project, pid):
@@ -790,11 +829,13 @@ def run_project(args, project):
                             "instructions": instructions, "availableSkills": available_skills}
             if not launched:
                 raise ValueError("ConvaiQuickStart is unavailable. Check the project's enabled toolsets and asset discovery.")
-        if time.monotonic() >= deadline:
+        if not can_wait_for_editor(project, deadline, args.action in ("connect", "setup-codex")):
             break
         if waiting := pending_editor_decision(pid, project):
             raise ValueError(waiting)
         time.sleep(2)
+    if progress := editor_progress(project):
+        raise ValueError(f"Editor PID {pid} is preparing assets. Latest progress at {progress['lastProgressUtc']}. Wait and reconnect to the same project.")
     if timed_out_port is not None:
         raise ValueError(f"Selected editor PID {pid} already owns port {timed_out_port} but timed out during MCP initialization. "
                          "Check the selected editor for a pending dialog or operation, let it finish and retry the same connection.")

@@ -3,14 +3,8 @@ name: convai-unreal-setup
 description: Open, create or connect to a Windows Unreal Engine 5.8 project with Convai.
 ---
 
-## Outcome
-Connect Codex to the user's chosen project and verify the requested behavior in Play.
-
-## Constraints
-Offer an open project, a project on disk or a new project in the user's chosen folder. Use its full path throughout. Preserve other editors and unsaved work. For animation repair, verify the affected installation. Use an explicit choice scoped to this run or ask Yes, No or leave open.
-
-## Tools
-The [Windows CLI](references/windows.md) starts or reuses the project's MCP server. Read live ConvaiQuickStart and relevant `availableSkills`. Identify the active map. For a new scene, check that its named map is active and saved on disk before placing actors. Save and reopen to verify placement. Use [viewport captures](references/viewport.md) to check Play.
-
-## Coordination
-For speech, the workspace authoring skill handles the hosted agent. Unreal needs its own [runtime sign-in](references/windows.md#runtime-sign-in).
+1. Offer an open project, a project on disk, or a new project where the user chooses. Use its full path.
+2. Use the [Windows CLI](references/windows.md) to enable Convai and connect to that project. Reuse its server or start it on a free port.
+3. Preserve other editors and unsaved work. Wait for asset preparation. For animation repair, use the user's explicit choice for the affected installation or ask.
+4. Read the selected editor's `availableSkills`, load `ConvaiQuickStart`, and follow its guidance.
+5. Use the workspace authoring skill for the hosted character. For live speech, offer Unreal's separate [runtime sign-in](references/windows.md#runtime-sign-in).

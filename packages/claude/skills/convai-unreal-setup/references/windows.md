@@ -29,6 +29,8 @@ For downloaded Bridge content, check the configured library or the user's Docume
 
 ## If the editor stops responding
 
+If `status` reports `editorProgress`, Unreal is preparing assets. Let `connect` wait. It can extend the wait while recent compilation continues. A missing repair token by itself does not identify a dialog.
+
 Check the selected editor's status and startup log. **Convai MetaHuman Animations** comes from the Convai plugin. Identify its installation. Yes retargets and saves animations for this project's skeleton. Shared installations affect other projects. No skips repair for this startup. Leave open waits. If the user has not already decided for this run and installation, ask and continue independent work. Never carry consent across runs.
 
 For an answer listed in `animationRepairCliChoices`, run `answer-animation-repair "<project>" --prompt "<token>" --choice yes` or use `--choice no`. Use this occurrence's `animationRepairPrompt` token. If repair is still running, repeat the same command for the saved and failed counts. Older SDKs may require the native dialog.
