@@ -79,9 +79,9 @@ def animation_repair_prompt(project, pid):
 
 def pending_editor_decision(pid, project):
     if animation_repair_prompt(project, pid) or repair_window_open(pid):
-        return (f'Editor PID {pid} is waiting at "{REPAIR_TITLE}". Ask the user to choose Yes '
+        return (f'Editor PID {pid} is waiting at "{REPAIR_TITLE}". Unless explicitly decided for this run and installation, ask the user to choose Yes '
                 'to update the animation assets, No to defer this time, or to leave the dialog open. '
-                'Wait for their answer. Reconnect to this editor after the dialog closes.')
+                'Use status and answer-animation-repair with the current token for a supported choice. Reconnect after the dialog closes.')
     return None
 
 
