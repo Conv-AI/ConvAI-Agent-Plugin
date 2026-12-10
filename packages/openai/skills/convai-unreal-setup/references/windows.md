@@ -21,11 +21,7 @@ Use `setup-codex "<project>"` on a closed project for persistent setup when `nat
 
 `skills "<project>" --skill "<class path>"` reads instructions from the live catalog. Repeat `--skill` as needed. `call "<project>" list_toolsets` discovers native tools. Check the advertised schema before calling one.
 
-### Inside the running editor
-
-Create new maps with the Unreal level tool or the editor Python API, `unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).new_level("/Game/<map>")`. Use `new_level_from_template` for a template. Protect existing work before replacing the active level. Verify the named map on disk, place the requested actors, save, and reopen it to check their placement. Derive navigation bounds from the walkable area.
-
-For downloaded Bridge content, check the configured library or the user's Documents/Megascans Library. Match the asset name and type in Downloaded/UAssets metadata to its installed files. Bridge exposes its export queue through the reflected `/Script/Bridge.BrowserBinding:ExportDataToMSPlugin` function via `call_method`. Use the installed importer's schema and verify the package and dependencies actually loaded.
+Load `ConvaiQuickStart` from the selected editor. Its Unreal skills cover assets, characters, scene design and Play.
 
 ## If the editor stops responding
 
