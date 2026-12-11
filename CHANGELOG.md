@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add a Windows UE 5.8 setup skill that creates or selects a project, installs the compatible SDK when missing, and reads the selected editor's ConvaiQuickStart. The helper can also create and select UE 5.9 projects with a locally installed matching SDK. Local Codex marketplace builds can use the registered authoring connection alongside the skill.
+- Add a Windows UE 5.8 setup skill that creates or selects a project, installs the compatible SDK when missing, and reads the selected editor's ConvaiQuickStart. The helper can also create and select UE 5.9 projects with a locally installed matching SDK. Live UE 5.9 editor validation is pending. Local Codex marketplace builds can use the registered authoring connection alongside the skill.
 
 ## 0.3.0
 
