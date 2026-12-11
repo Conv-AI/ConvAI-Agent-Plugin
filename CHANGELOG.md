@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add a Windows UE 5.8 setup skill that creates or selects a project, installs the compatible SDK when missing, and reads the selected editor's ConvaiQuickStart. The helper can also create and select UE 5.9 projects with a locally installed matching SDK. Live UE 5.9 editor validation is pending. Local Codex marketplace builds can use the registered authoring connection alongside the skill.
+
 ## 0.3.0
 
 - Plugin ID renamed from `convai-character-authoring` to `convai-agent-authoring` in every package (OpenAI, Claude Code, Grok Bot) and both marketplaces; release ZIPs are now `convai-agent-authoring-<platform>-<version>.zip`. Claude Code users reinstall with `/plugin install convai-agent-authoring@convai`. The ChatGPT listing was approved under the old ID, so check the portal accepts the renamed package before publishing.

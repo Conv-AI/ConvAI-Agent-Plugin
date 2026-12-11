@@ -53,7 +53,7 @@ errors: list[str] = []
 
 
 def load(rel: str):
-    return json.loads((ROOT / rel).read_text())
+    return json.loads((ROOT / rel).read_text(encoding="utf-8-sig"))
 
 
 def check(cond: bool, msg: str) -> None:
@@ -99,7 +99,7 @@ def main() -> int:
         help="convai-api-mcp operation-catalog.v1.json",
     )
     args = parser.parse_args()
-    errors.extend(public_documentation_errors((ROOT / "README.md").read_text()))
+    errors.extend(public_documentation_errors((ROOT / "README.md").read_text(encoding="utf-8")))
 
     openai = load("packages/openai/plugin.json")
     claude = load("packages/claude/.claude-plugin/plugin.json")
@@ -215,7 +215,7 @@ def main() -> int:
     # Skills.
     tool_names = None
     if args.catalog:
-        catalog = json.loads(args.catalog.read_text())
+        catalog = json.loads(args.catalog.read_text(encoding="utf-8-sig"))
         # Skills also name tool arguments, result fields and enum values in
         # code spans; accept any identifier the catalog's tool and upstream
         # contract schemas define.
@@ -227,7 +227,7 @@ def main() -> int:
     skills = sorted((ROOT / "shared" / "skills").glob("*/SKILL.md"))
     check(bool(skills), "no skills in shared/skills")
     for path in skills:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         match = FRONTMATTER.match(text)
         rel = path.relative_to(ROOT)
         if not match:
@@ -258,16 +258,21 @@ def main() -> int:
     # Nothing shipped may carry credentials or non-production endpoints.
     for pkg in ("packages", "shared", ".claude-plugin"):
         for path in (ROOT / pkg).rglob("*"):
-            if not path.is_file():
+            if not path.is_file() or "__pycache__" in path.parts:
                 continue
-            text = path.read_text(errors="ignore")
+            text = path.read_text(encoding="utf-8", errors="ignore")
             rel = path.relative_to(ROOT)
+            # The desktop skill connects to the selected local editor. Hosted MCP
+            # configuration and the rest of this helper retain the production check.
+            host_check = text
+            if rel.as_posix().endswith("/skills/convai-unreal-setup/scripts/unreal.py"):
+                host_check = re.sub(r'^LOOPBACK = "127\.0\.0\.1"$', "", text, flags=re.M)
             check(
                 not SECRET.search(text),
                 f"{rel}: looks like it contains a credential",
             )
             check(
-                not NON_PROD_HOST.search(text),
+                not NON_PROD_HOST.search(host_check),
                 f"{rel}: references a non-production host",
             )
 

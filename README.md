@@ -29,6 +29,27 @@ scripts/validate.py            # release checks (versions, prod URL, scopes, sec
 `packages/*/skills/` are generated: edit `shared/skills/` and run `python3 scripts/build.py`.
 CI fails if they drift.
 
+### Unreal Engine setup in Codex on Windows
+
+With UE 5.8 or 5.9 installed, tell Codex what you want to build or change. Choose an
+open project, a project on disk, or a folder and engine version for a new one.
+Codex checks the project and engine for Convai. If it is missing, you can install
+it from Fab or ask Codex to install the newest matching GitHub release into the
+project when available. Codex verifies the SDK, connects to the selected editor,
+and reads its ConvaiQuickStart.
+Codex can then discover that editor's tools and use them to work on your project.
+For voice, Codex asks you to finish sign-in in Unreal’s Convai window and
+continues building while you do. If an open editor requires a plugin restart,
+save your work and restart it when prompted.
+
+To test the local OpenAI package before publication, run `python scripts/build.py --local-codex`,
+then `codex plugin marketplace add .` and
+`codex plugin add convai-agent-authoring@convai-local`. Open a new local
+conversation for the test. The preview uses the same skills as the portable
+package and references the registered Convai authoring connection. Connect it
+in Codex to use workspace tools. The submitted package keeps its existing
+hosted OAuth configuration.
+
 ## Install
 
 ### ChatGPT and Codex
