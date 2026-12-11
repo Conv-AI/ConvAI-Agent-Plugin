@@ -54,7 +54,7 @@ class UnrealSetupTests(unittest.TestCase):
             engine = root / "EngineInstall"
             self.fake_plugin(engine / "Engine/Plugins/Editor", "ExampleTools")
             project = root / "Project/Project.uproject"
-            with patch.object(setup, "resolve_engine", return_value=(engine, None)):
+            with patch.object(setup, "resolve_engine", return_value=(engine, None, "5.8")):
                 for bad in ("../outside", "Missing", "ExampleTools.uplugin"):
                     with self.subTest(name=bad), self.assertRaises(ValueError):
                         setup.create(project, ["ExampleTools", bad])
@@ -75,13 +75,13 @@ class UnrealSetupTests(unittest.TestCase):
                        "Plugins": [{"Name": "LocalTools", "Enabled": False, "PlatformAllowList": ["Win64"]}, other]}
             project.write_text(json.dumps(initial), encoding="utf-8-sig")
             args = Namespace(action="enable-plugins", engine=None, enable_plugin=["localtools", "ExtraTools"])
-            with patch.object(setup, "selected_engine", return_value=(engine, None)), \
+            with patch.object(setup, "selected_engine", return_value=(engine, None, "5.8")), \
                     patch.object(setup, "chosen", return_value={"pid": 123}):
                 before = project.read_bytes()
                 with self.assertRaisesRegex(ValueError, "Close the selected editor"):
                     setup.run_project(args, project)
                 self.assertEqual(project.read_bytes(), before)
-            with patch.object(setup, "selected_engine", return_value=(engine, None)), \
+            with patch.object(setup, "selected_engine", return_value=(engine, None, "5.8")), \
                     patch.object(setup, "chosen", return_value=None):
                 self.assertEqual(setup.run_project(args, project)["changed"], ["LocalTools", "ExtraTools"])
                 after = project.read_bytes()
@@ -120,6 +120,45 @@ class UnrealSetupTests(unittest.TestCase):
                 setup.create(project)
             self.assertEqual(project.read_bytes(), before)
 
+    def test_create_select_and_install_are_engine_specific(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            engine = root / "CustomEngine"
+            build = engine / "Engine/Build/Build.version"
+            exe = engine / "Engine/Binaries/Win64/UnrealEditor.exe"
+            build.parent.mkdir(parents=True)
+            exe.parent.mkdir(parents=True)
+            build.write_text('{"MajorVersion":5,"MinorVersion":9,"PatchVersion":1}')
+            exe.touch()
+            project = root / "Game/Game.uproject"
+            setup.create(project, engine_override=engine)
+            self.assertEqual(json.loads(project.read_bytes())["EngineAssociation"], "5.9")
+            self.assertEqual(setup.selected_engine(project, engine), (engine, exe, "5.9"))
+            self.assertEqual(setup.resolve_engine("{custom-build}", engine), (engine, exe, "5.9"))
+            with self.assertRaisesRegex(ValueError, "targets UE 5.8"):
+                setup.create(root / "Other/Other.uproject", engine_override=engine, engine_version="5.8")
+            with self.assertRaisesRegex(ValueError, "Preserve"):
+                setup.resolve_engine("5.7", engine)
+            args = Namespace(action="install-sdk", engine=engine, cloud_avatars=False, require_release=False, archive=None)
+            with patch.object(setup, "chosen", return_value=None), patch.object(setup.urllib.request, "urlopen") as download:
+                with self.assertRaisesRegex(ValueError, "No verified public SDK archive"):
+                    setup.run_project(args, project)
+                download.assert_not_called()
+                self.assertFalse((project.parent / "Plugins").exists())
+                sdk = project.parent / "Plugins/ConvAI"
+                skill = sdk / "Content/Skills/ConvaiQuickStart.uasset"
+                skill.parent.mkdir(parents=True)
+                skill.touch()
+                args.action = "status"
+                descriptor = sdk / "ConvAI.uplugin"
+                descriptor.write_text('{"EngineVersion":"5.8.0"}')
+                self.assertFalse(setup.run_project(args, project)["compatible"])
+                descriptor.write_text('{"EngineVersion":"5.9.0"}')
+                status = setup.run_project(args, project)
+                self.assertTrue(status["compatible"])
+                self.assertIsNone(status["supportedRelease"])
+                self.assertEqual(status["engineVersion"], "5.9")
+
     def test_unknown_editor_blocks_second_launch(self):
         with patch.object(setup, "editors", return_value=[{"pid": 10, "project": None}]):
             with self.assertRaisesRegex(ValueError, "unresolved"):
@@ -134,7 +173,7 @@ class UnrealSetupTests(unittest.TestCase):
             skill.touch()
             (sdk_dir / "ConvAI.uplugin").write_text("{}")
             args = Namespace(action="connect", engine=None, cloud_avatars=False, require_release=False)
-            with patch.object(setup, "selected_engine", return_value=(Path(temp), None)), \
+            with patch.object(setup, "selected_engine", return_value=(Path(temp), None, "5.8")), \
                     patch.object(setup, "chosen", return_value={"pid": 20, "launchPort": 2345}), \
                     patch.object(setup, "addresses", return_value={2345}), \
                     patch.object(setup, "Mcp", side_effect=TimeoutError), \
@@ -152,7 +191,7 @@ class UnrealSetupTests(unittest.TestCase):
             (sdk_dir / "ConvAI.uplugin").write_text("{}")
             args = Namespace(action="status", engine=None, cloud_avatars=False, require_release=False)
             decision = "Ask the user to choose Yes or No, or leave the dialog open."
-            with patch.object(setup, "selected_engine", return_value=(Path(temp), None)), \
+            with patch.object(setup, "selected_engine", return_value=(Path(temp), None, "5.8")), \
                     patch.object(setup, "chosen", return_value={"pid": 77}), \
                     patch.object(setup, "pending_editor_decision", return_value=decision) as modal, \
                     patch.object(setup, "Mcp") as client, patch.object(setup.subprocess, "Popen") as launch:
@@ -267,7 +306,7 @@ class UnrealSetupTests(unittest.TestCase):
             skill.touch()
             (sdk / "ConvAI.uplugin").write_text("{}")
             args = Namespace(action="connect", engine=None, cloud_avatars=False, require_release=False)
-            with patch.object(setup, "selected_engine", return_value=(root, root / "UnrealEditor.exe")), \
+            with patch.object(setup, "selected_engine", return_value=(root, root / "UnrealEditor.exe", "5.8")), \
                     patch.object(setup, "chosen") as chosen, patch.object(setup, "addresses") as addresses, \
                     patch.object(setup, "Mcp") as client, patch.object(setup.subprocess, "Popen") as launch, \
                     patch.object(setup, "free_port", side_effect=AssertionError):
@@ -325,7 +364,7 @@ class UnrealSetupTests(unittest.TestCase):
             original = f'[mcp_servers.unreal-mcp]\nurl = "http://127.0.0.1:{old_port}/editor"\n'
             config.write_text(original)
             args = Namespace(action="connect", engine=None, cloud_avatars=False, require_release=False, port=None)
-            with patch.object(setup, "selected_engine", return_value=(root, root / "UnrealEditor.exe")), \
+            with patch.object(setup, "selected_engine", return_value=(root, root / "UnrealEditor.exe", "5.8")), \
                     patch.object(setup, "chosen", return_value=None), patch.object(setup.subprocess, "Popen") as launch, \
                     patch.object(setup, "wait_native_setup", side_effect=ValueError("replacement became occupied")), \
                     patch.object(setup, "Mcp", side_effect=AssertionError("foreign listener contacted")):
@@ -384,7 +423,7 @@ class UnrealSetupTests(unittest.TestCase):
                 return editor
 
             config = root / ".codex/config.toml"
-            with patch.object(setup, "selected_engine", return_value=(root, root / "UnrealEditor.exe")), \
+            with patch.object(setup, "selected_engine", return_value=(root, root / "UnrealEditor.exe", "5.8")), \
                     patch.object(setup, "chosen", return_value=None) as chosen, \
                     patch.object(setup, "addresses", return_value={9333}) as owned, \
                     patch.object(setup, "free_port", return_value=9333) as free, \
@@ -478,7 +517,7 @@ class UnrealSetupTests(unittest.TestCase):
             skill.touch()
             (sdk / "ConvAI.uplugin").write_text(json.dumps({"VersionName": "older"}))
             args = Namespace(action="status", engine=None, cloud_avatars=False, require_release=False, archive=None)
-            with patch.object(setup, "selected_engine", return_value=(engine, None)), \
+            with patch.object(setup, "selected_engine", return_value=(engine, None, "5.8")), \
                     patch.object(setup, "chosen", return_value=None), patch.object(setup, "install") as install:
                 self.assertTrue(setup.run_project(args, project)["compatible"])
                 args.action = "install-sdk"
@@ -495,7 +534,7 @@ class UnrealSetupTests(unittest.TestCase):
                     setup.run_project(args, project)
                 args.action = "install-sdk"
                 setup.run_project(args, project)
-                install.assert_called_once_with(project, None)
+                install.assert_called_once_with(project, "5.8", None)
                 (sdk / "ConvAI.uplugin").write_text(json.dumps({"VersionName": setup.SDK_RELEASE}))
                 self.assertEqual(setup.run_project(args, project)["reused"], str(sdk))
 
@@ -506,7 +545,7 @@ class UnrealSetupTests(unittest.TestCase):
             sdk.mkdir(parents=True)
             (sdk / "ConvAI.uplugin").write_text(json.dumps({"VersionName": "older"}))
             args = Namespace(action="install-sdk", engine=None, cloud_avatars=False, require_release=True, archive=None)
-            with patch.object(setup, "selected_engine", return_value=(Path(temp), None)), \
+            with patch.object(setup, "selected_engine", return_value=(Path(temp), None, "5.8")), \
                     patch.object(setup, "chosen", return_value=None), patch.object(setup, "install") as install:
                 with self.assertRaisesRegex(ValueError, "existing project SDK"):
                     setup.run_project(args, project)
@@ -523,11 +562,11 @@ class UnrealSetupTests(unittest.TestCase):
             archive = data.getvalue()
             with patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(archive)):
                 with self.assertRaisesRegex(ValueError, "digest"):
-                    setup.install(project)
+                    setup.install(project, "5.8")
             self.assertEqual(list((project.parent / "Plugins").iterdir()), [])
             with patch.object(setup.urllib.request, "urlopen", return_value=io.BytesIO(archive)), \
                     patch.object(setup, "DIGEST", hashlib.sha256(archive).hexdigest()):
-                dest = Path(setup.install(project)["installed"])
+                dest = Path(setup.install(project, "5.8")["installed"])
             self.assertTrue((dest / "Content/Skills/ConvaiQuickStart.uasset").is_file())
             self.assertEqual(list(dest.rglob("README.txt")), [])
 
@@ -537,9 +576,9 @@ class UnrealSetupTests(unittest.TestCase):
             setup.create(second)
             with patch.object(setup.urllib.request, "urlopen", side_effect=AssertionError("unexpected download")):
                 with self.assertRaisesRegex(ValueError, "digest"):
-                    setup.install(second, cached)
+                    setup.install(second, "5.8", cached)
                 self.assertEqual(list((second.parent / "Plugins").iterdir()), [])
                 with patch.object(setup, "DIGEST", hashlib.sha256(archive).hexdigest()):
-                    local_dest = Path(setup.install(second, cached)["installed"])
+                    local_dest = Path(setup.install(second, "5.8", cached)["installed"])
             self.assertEqual((local_dest / "ConvAI.uplugin").read_bytes(), (dest / "ConvAI.uplugin").read_bytes())
             self.assertEqual(cached.read_bytes(), archive)

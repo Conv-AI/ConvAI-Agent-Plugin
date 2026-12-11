@@ -1,6 +1,6 @@
 ---
 name: convai-unreal-setup
-description: Open, create or connect to a Windows Unreal Engine 5.8 project with Convai.
+description: Open, create or connect to a Windows Unreal Engine 5.8 or 5.9 project with Convai.
 ---
 
 1. Offer an open project, a project on disk, or a new project where the user chooses. Use its full path.

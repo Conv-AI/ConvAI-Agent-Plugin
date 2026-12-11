@@ -1,4 +1,4 @@
-"""Connect a Windows Codex session to the selected UE 5.8 editor."""
+"""Connect a Windows Codex session to the selected UE 5.8 or 5.9 editor."""
 import argparse
 from contextlib import closing, contextmanager, nullcontext
 import ctypes
@@ -25,6 +25,8 @@ import zipfile
 PLUGINS = ("ConvAI", "ModelContextProtocol", "AllToolsets")
 LOOPBACK = "127.0.0.1"
 SKILL = "/ConvAI/Skills/ConvaiQuickStart.ConvaiQuickStart_C"
+SUPPORTED_ENGINES = ("5.8", "5.9")
+PINNED_ENGINE = "5.8"
 ASSET = "Convai-UE5.8.zip"
 SDK_RELEASE = "4.0.0-beta.34"
 RELEASE = f"https://github.com/Conv-AI/Convai-UnrealEngine-SDK-V4/releases/download/{SDK_RELEASE}/"
@@ -208,8 +210,8 @@ def editors():
 def register_engine(association):
     import winreg
 
-    if association == "5.8":
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\EpicGames\Unreal Engine\5.8") as key:
+    if association in SUPPORTED_ENGINES:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\EpicGames\Unreal Engine\{association}") as key:
             return Path(winreg.QueryValueEx(key, "InstalledDirectory")[0])
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\Epic Games\Unreal Engine\Builds") as key:
         return Path(winreg.QueryValueEx(key, association)[0])
@@ -221,14 +223,17 @@ def selected_engine(project, override):
 
 
 def resolve_engine(association, override):
-    if re.fullmatch(r"\d+\.\d+", association) and association != "5.8":
+    if re.fullmatch(r"\d+\.\d+", association) and association not in SUPPORTED_ENGINES:
         raise ValueError("This project targets UE " + association + ". Preserve its engine association.")
     root = Path(override) if override else register_engine(association)
     version = json.loads((root / "Engine/Build/Build.version").read_text(encoding="utf-8-sig"))
     exe = root / "Engine/Binaries/Win64/UnrealEditor.exe"
-    if (version["MajorVersion"], version["MinorVersion"]) != (5, 8) or not exe.is_file():
-        raise ValueError("Select an installed Windows UE 5.8 editor.")
-    return root, exe
+    actual = f"{version['MajorVersion']}.{version['MinorVersion']}"
+    if association in SUPPORTED_ENGINES and association != actual:
+        raise ValueError(f"This project targets UE {association}, but the selected engine is {actual}.")
+    if actual not in SUPPORTED_ENGINES or not exe.is_file():
+        raise ValueError("Select an installed Windows UE 5.8 or 5.9 editor.")
+    return root, exe, actual
 
 
 def plugin_descriptors(roots):
@@ -311,22 +316,28 @@ def write_descriptor(project, descriptor, before=None):
         Path(temp).unlink(missing_ok=True)
 
 
-def create(project, names=(), engine_override=None):
+def create(project, names=(), engine_override=None, engine_version=None):
     if project.exists() or (project.parent.exists() and any(project.parent.iterdir())):
         raise ValueError("Choose an empty destination or select the existing .uproject.")
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", project.stem):
         raise ValueError("Use letters, digits and underscores for the Unreal project name.")
-    descriptor = {"FileVersion": 3, "EngineAssociation": "5.8",
+    association = engine_version or "5.8"
+    if engine_override or names:
+        requested = engine_version or ("" if engine_override else association)
+        engine, _, association = resolve_engine(requested, engine_override)
+    descriptor = {"FileVersion": 3, "EngineAssociation": association,
                   "Plugins": [{"Name": name, "Enabled": True} for name in PLUGINS]}
     if names:
-        engine, _ = resolve_engine(descriptor["EngineAssociation"], engine_override)
         enable_references(descriptor, project, engine, names)
     project.parent.mkdir(parents=True, exist_ok=True)
     write_descriptor(project, descriptor)
     return {"created": str(project)}
 
 
-def install(project, local_archive=None):
+def install(project, engine_version, local_archive=None):
+    if engine_version != PINNED_ENGINE:
+        raise ValueError(f"No verified public SDK archive is configured for UE {engine_version}. "
+                         "Install a Convai SDK built for this engine in the project or engine Plugins directory, then run status.")
     plugins = project.parent / "Plugins"
     plugins.mkdir(exist_ok=True)
     dest = plugins / "ConvAI"
@@ -394,7 +405,7 @@ def codex_endpoint(project):
     try:
         import tomllib
     except ImportError:
-        raise ValueError("Use Python 3.11+ or the UE 5.8 bundled Python to read the project's Codex configuration.")
+        raise ValueError("Use Python 3.11+ or the bundled Unreal Python to read the project's Codex configuration.")
     servers = tomllib.loads(config.read_text(encoding="utf-8-sig")).get("mcp_servers", {})
     if not isinstance(servers, dict):
         raise ValueError("The project's Codex mcp_servers setting must be a TOML table.")
@@ -628,6 +639,8 @@ def main():
     parser.add_argument("project", nargs="?")
     parser.add_argument("tool", nargs="?")
     parser.add_argument("--engine")
+    parser.add_argument("--engine-version", choices=SUPPORTED_ENGINES,
+                        help="create only: project engine version (defaults to the selected installation or 5.8)")
     parser.add_argument("--cloud-avatars", action="store_true", help="require the SDK's Cloud Avatars editor module")
     parser.add_argument("--require-release", action="store_true", help=f"require SDK release {SDK_RELEASE}")
     parser.add_argument("--archive", type=Path, help="install-sdk only: verify and install a cached release ZIP")
@@ -645,6 +658,8 @@ def main():
         parser.error("an animation repair answer requires --prompt from the selected project's status")
     if bool(args.choice) != (args.action == "answer-animation-repair"):
         parser.error("answer-animation-repair requires --choice yes or no")
+    if args.engine_version and args.action != "create":
+        parser.error("--engine-version applies only to create")
     if args.enable_plugin and args.action not in ("create", "enable-plugins"):
         parser.error("--enable-plugin applies only to create or enable-plugins")
     if args.action == "enable-plugins" and not args.enable_plugin:
@@ -675,8 +690,8 @@ def run_project(args, project):
     if args.action == "decline-animation-repair":
         return decline_animation_repair(project, args.prompt)
     if args.action == "create":
-        return create(project, args.enable_plugin, args.engine)
-    engine, exe = selected_engine(project, args.engine)
+        return create(project, args.enable_plugin, args.engine, args.engine_version)
+    engine, exe, engine_version = selected_engine(project, args.engine)
     if args.action == "enable-plugins":
         before = project.read_bytes()
         descriptor = json.loads(before.decode("utf-8-sig"))
@@ -695,8 +710,11 @@ def run_project(args, project):
         descriptor = read_plugin(installed / "ConvAI.uplugin")
     sdk_version = descriptor.get("VersionName")
     cloud_avatars = any(m.get("Name") == "ConvaiAvatarStudioEditor" for m in descriptor.get("Modules", []))
-    matches_release = sdk_version == SDK_RELEASE
-    compatible = skill and (not args.cloud_avatars or cloud_avatars) and (not args.require_release or matches_release)
+    supported_release = SDK_RELEASE if engine_version == PINNED_ENGINE else None
+    matches_release = supported_release is not None and sdk_version == supported_release
+    sdk_engine = descriptor.get("EngineVersion")
+    matches_engine = not sdk_engine or ".".join(sdk_engine.split(".")[:2]) == engine_version
+    compatible = skill and matches_engine and (not args.cloud_avatars or cloud_avatars) and (not args.require_release or matches_release)
     native_setup = False
     can_move_port = False
     if installed and args.action in ("status", "setup-codex", "connect"):
@@ -705,8 +723,8 @@ def run_project(args, project):
         native_setup = b"ApplyRequestedCodexTransport(" in contract
         can_move_port = b"ConvaiSetupMoveFromPort" in contract
     if args.action == "status":
-        status = {"project": str(project), "engine": str(engine), "pid": pid, "sdk": str(installed) if installed else None,
-                  "sdkVersion": sdk_version, "supportedRelease": SDK_RELEASE, "compatible": compatible,
+        status = {"project": str(project), "engine": str(engine), "engineVersion": engine_version, "pid": pid, "sdk": str(installed) if installed else None,
+                  "sdkVersion": sdk_version, "supportedRelease": supported_release, "compatible": compatible,
                   "quickStartAsset": skill, "cloudAvatars": cloud_avatars, "nativeCodexSetup": native_setup}
         if pid and (progress := editor_progress(project)):
             status["editorProgress"] = progress
@@ -725,7 +743,9 @@ def run_project(args, project):
             raise ValueError("Let the user save and close the selected editor before installing its project SDK.")
         if installed and installed.is_relative_to(project.parent):
             raise ValueError("Review the existing project SDK before upgrading it.")
-        return install(project, args.archive)
+        return install(project, engine_version, args.archive)
+    if args.require_release and supported_release is None:
+        raise ValueError(f"No verified public SDK archive is configured for UE {engine_version}.")
     if args.require_release and not matches_release:
         raise ValueError(f"Selected SDK version is {sdk_version or 'unknown or absent'}. "
                          f"Use install-sdk with --require-release to select {SDK_RELEASE}.")

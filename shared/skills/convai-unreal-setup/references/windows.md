@@ -1,15 +1,15 @@
 # Connect an Unreal project on Windows
 
-Run `scripts/unreal.py` from the installed skill with Python 3.11+ or UE 5.8's bundled Python. Quote the full `.uproject` path. For background work, use the assigned private launch environment on every start or restart. Offscreen rendering alone does not isolate dialogs.
+Run `scripts/unreal.py` from the installed skill with Python 3.11+ or the selected engine's bundled Python. Quote the full `.uproject` path. For background work, use the assigned private launch environment on every start or restart. Offscreen rendering alone does not isolate dialogs.
 
 ## Project and SDK
 
 | Command | When to use it |
 |---|---|
 | `list` | Find open projects. If Windows blocks process inspection, request that permission for this command. |
-| `create "<project>"` | Create a Blueprint project in the user's chosen empty location. |
+| `create "<project>"` | Create a Blueprint project in the user's chosen empty location. Pass `--engine-version 5.9` for UE 5.9. Without a version, the helper uses the supplied `--engine` installation or defaults to 5.8. |
 | `status "<project>"` | Identify the selected editor, SDK and native setup capabilities. A custom engine can be supplied with `--engine`. |
-| `install-sdk "<project>"` | Install the supported SDK with the editor closed. Ask before replacing an existing incompatible SDK. |
+| `install-sdk "<project>"` | Install the pinned UE 5.8 SDK with the editor closed. For UE 5.9, place a matching SDK build in the project or engine Plugins directory and run `status`. Ask before replacing an existing incompatible SDK. |
 | `enable-plugins "<project>" --enable-plugin NAME` | Enable an installed dependency in a closed project. The option also works with `create`. |
 | `connect "<project>"` | Open or reuse that editor, verify its listener, and read QuickStart. |
 
