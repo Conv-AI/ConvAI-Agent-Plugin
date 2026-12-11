@@ -18,6 +18,121 @@ spec.loader.exec_module(setup)
 
 
 class UnrealSetupTests(unittest.TestCase):
+    def test_sdk_options_reuses_marketplace_and_never_replaces_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            engine = Path(folder, "UE")
+            plugin = engine / "Engine/Plugins/Marketplace/ConvAI"
+            project = Path(folder, "Example/Example.uproject")
+            setup.create(project, engine_version="5.9")
+            args = Namespace(action="sdk-options", engine=None, require_release=False,
+                             cloud_avatars=False, github=None)
+            with patch.object(setup, "selected_engine", return_value=(engine, None, "5.9")), \
+                    patch.object(setup, "chosen", return_value=None), \
+                    patch.object(setup, "github_package", return_value=None) as lookup:
+                options = setup.run_project(args, project)
+                self.assertEqual(options["fab"], setup.FAB)
+                self.assertIsNone(options["github"])
+                lookup.assert_called_once_with("5.9")
+                lookup.side_effect = TimeoutError("offline")
+                self.assertIn("githubError", setup.run_project(args, project))
+                self.assertFalse((project.parent / "Plugins").exists())
+                quick = plugin / "Content/Skills/ConvaiQuickStart.uasset"
+                quick.parent.mkdir(parents=True)
+                quick.touch()
+                descriptor = plugin / "ConvAI.uplugin"
+                descriptor.write_text('{"EngineVersion":"5.9.0"}')
+                lookup.reset_mock()
+                self.assertTrue(setup.run_project(args, project)["compatible"])
+                args.action, args.github = "install-sdk", "4.0.0-beta.98"
+                self.assertEqual(setup.run_project(args, project), {"reused": str(plugin)})
+                descriptor.write_text('{"EngineVersion":"5.8.0"}')
+                with self.assertRaisesRegex(ValueError, "existing Convai"):
+                    setup.run_project(args, project)
+                lookup.assert_not_called()
+
+    def test_release_search_excludes_other_minors_prereleases_and_sources(self):
+        def page(items, more=False):
+            stream = io.BytesIO(json.dumps(items).encode())
+            stream.headers = {"Link": 'next; rel="next"'} if more else {}
+            return stream
+        def release(tag, name, **extra):
+            return dict(tag_name=tag, assets=[dict(name=name, digest="sha256:" + "f"*64,
+                                                     state="uploaded")], **extra)
+        name = "Convai-UE5.9.zip"
+        first = [release("7", name, draft=True), release("6", name, prerelease=True),
+                 release("5", "Convai-UE5.8.zip"), release("4", "Convai-UE5.9-marketplace-no-binaries.zip")]
+        with patch.object(setup.urllib.request, "urlopen", side_effect=[
+                page(first, True), page([release("3", name), release("2", name)])]):
+            self.assertEqual(setup.github_package("5.9")["release"], "3")
+        bad = release("3", name)
+        bad["assets"][0]["digest"] = None
+        with patch.object(setup.urllib.request, "urlopen", return_value=page([bad])):
+            with self.assertRaisesRegex(ValueError, "digest"):
+                setup.github_package("5.9")
+
+    def test_github_install_checks_approved_tag_and_windows_payload(self):
+        def archive(version, binaries):
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as z:
+                z.writestr("Convai/ConvAI.uplugin", json.dumps({"EngineVersion": version}))
+                z.writestr("Convai/Content/Skills/ConvaiQuickStart.uasset", "skill")
+                if binaries:
+                    for filename in ("UnrealEditor-Convai.dll", "UnrealEditor.modules"):
+                        z.writestr("Convai/Binaries/Win64/" + filename, "fixture")
+            return data.getvalue()
+        with tempfile.TemporaryDirectory() as folder, patch.object(setup, "github_package") as lookup, \
+                patch.object(setup.urllib.request, "urlopen") as download:
+            project = Path(folder, "Sample.uproject")
+            package = dict(release="4.1", url="https://example.invalid", asset="Convai-UE5.9.zip")
+            lookup.return_value = package
+            with self.assertRaisesRegex(ValueError, "changed"):
+                setup.install(project, "5.9", github="4.0")
+            download.assert_not_called()
+            for version, binaries, problem in [("5.8.0", True, "different Unreal"),
+                                               ("5.9.0", False, "binaries"), ("5.9.0", True, None)]:
+                content = archive(version, binaries)
+                package["sha256"] = hashlib.sha256(content).hexdigest()
+                download.return_value = io.BytesIO(content)
+                if problem:
+                    with self.assertRaisesRegex(ValueError, problem):
+                        setup.install(project, "5.9", github="4.1")
+                    self.assertEqual(list((project.parent / "Plugins").iterdir()), [])
+                else:
+                    result = setup.install(project, "5.9", github="4.1")
+                    self.assertEqual(Path(result["installed"]), project.parent / "Plugins/ConvAI")
+                    self.assertEqual(result["release"], "4.1")
+
+    def test_launcher_fallback_respects_engine_version(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(setup.os.environ, {"PROGRAMDATA": folder}):
+            root = Path(folder) / "Engines" / "UE_5.9"
+            manifest = Path(folder) / "Epic/UnrealEngineLauncher/LauncherInstalled.dat"
+            manifest.parent.mkdir(parents=True)
+            entries = [{"AppName": "UE_5.8", "InstallLocation": str(root.parent / "UE_5.8")},
+                       {"AppName": "UE_5.9", "InstallLocation": str(root)}]
+            manifest.write_text(json.dumps({"InstallationList": entries}), encoding="utf-8-sig")
+            exe = root / "Engine/Binaries/Win64/UnrealEditor.exe"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            version = root / "Engine/Build/Build.version"
+            version.parent.mkdir()
+            version.write_text('{"MajorVersion":5,"MinorVersion":9}')
+            registry = Mock()
+            registry.OpenKey.side_effect = FileNotFoundError
+            with patch.dict("sys.modules", {"winreg": registry}):
+                self.assertEqual(setup.resolve_engine("5.9", None), (root, exe, "5.9"))
+                version.write_text('{"MajorVersion":5,"MinorVersion":8}')
+                with self.assertRaisesRegex(ValueError, "targets UE 5.9"):
+                    setup.resolve_engine("5.9", None)
+
+    def test_launcher_ignores_ambiguous_and_invalid_installations(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(setup.os.environ, {"PROGRAMDATA": folder}):
+            manifest = Path(folder) / "Epic/UnrealEngineLauncher/LauncherInstalled.dat"
+            manifest.parent.mkdir(parents=True)
+            for entries in (None, [None], [{"AppName": "UE_5.9", "InstallLocation": "relative"}],
+                            [{"AppName": "UE_5.9", "InstallLocation": str(Path(folder) / n)} for n in ("a", "b")]):
+                manifest.write_text(json.dumps({"InstallationList": entries}))
+                self.assertIsNone(setup.launcher_engine("5.9"))
+
     def test_startup_progress_is_scoped_fresh_and_redacted(self):
         import datetime
         import time

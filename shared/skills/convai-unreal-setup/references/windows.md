@@ -8,12 +8,17 @@ Run `scripts/unreal.py` from the installed skill with Python 3.11+ or the select
 |---|---|
 | `list` | Find open projects. If Windows blocks process inspection, request that permission for this command. |
 | `create "<project>"` | Create a Blueprint project in the user's chosen empty location. Pass `--engine-version 5.9` for UE 5.9. Without a version, the helper uses the supplied `--engine` installation or defaults to 5.8. |
-| `status "<project>"` | Identify the selected editor, SDK and native setup capabilities. A custom engine can be supplied with `--engine`. |
-| `install-sdk "<project>"` | Install the pinned UE 5.8 SDK with the editor closed. For UE 5.9, place a matching SDK build in the project or engine Plugins directory and run `status`. Ask before replacing an existing incompatible SDK. |
+| `sdk-options "<project>"` | Check the project and engine Plugins folders, including Marketplace. Only when missing, look up compatible [GitHub releases](https://github.com/Conv-AI/Convai-UnrealEngine-SDK-V4/releases). |
+| `status "<project>"` | Recheck local installation and editor state. Supply `--engine` for custom engines. |
+| `install-sdk "<project>" --github TAG` | After the user chooses GitHub, use the returned release tag. The helper verifies the download and installs into the closed project's Plugins folder. |
 | `enable-plugins "<project>" --enable-plugin NAME` | Enable an installed dependency in a closed project. The option also works with `create`. |
 | `connect "<project>"` | Open or reuse that editor, verify its listener, and read QuickStart. |
 
-For a specific SDK release, compare status with the requested version. For “latest,” check the [official releases](https://github.com/Conv-AI/Convai-UnrealEngine-SDK-V4/releases). Use `--require-release` for the helper's supported version or `--cloud-avatars` when cloud import is needed.
+Reuse a compatible installation. If an existing copy is incompatible, explain why and ask before changing anything.
+
+If missing, offer [Fab](https://www.fab.com/listings/ba3145af-d2ef-434a-8bc3-f3fa1dfe7d5c). When GitHub returns a matching release, also offer to install that tag for this project. Wait for the user's choice. For Fab, have the user choose **Install to Engine** for this Unreal version and tell you when done. Distinguish a failed lookup from a missing release. If neither source supports the engine, ask for a compatible build or another engine version.
+
+After either route, rerun `status` and confirm compatibility before connecting. Reserve plain `install-sdk` for explicitly requested pinned builds. Use `--cloud-avatars` when cloud import is needed.
 
 ## Connect and author
 

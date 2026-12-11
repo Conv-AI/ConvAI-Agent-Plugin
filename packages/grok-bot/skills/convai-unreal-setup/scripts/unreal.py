@@ -29,7 +29,10 @@ SUPPORTED_ENGINES = ("5.8", "5.9")
 PINNED_ENGINE = "5.8"
 ASSET = "Convai-UE5.8.zip"
 SDK_RELEASE = "4.0.0-beta.34"
-RELEASE = f"https://github.com/Conv-AI/Convai-UnrealEngine-SDK-V4/releases/download/{SDK_RELEASE}/"
+REPO = "Conv-AI/Convai-UnrealEngine-SDK-V4"
+RELEASES = f"https://github.com/{REPO}/releases"
+RELEASE = f"{RELEASES}/download/{SDK_RELEASE}/"
+FAB = "https://www.fab.com/listings/ba3145af-d2ef-434a-8bc3-f3fa1dfe7d5c"
 DIGEST = "4c9da63550173b7c48fbd9a41eaa0e0cbf0776aefa0a157c23f2b2d147437cd3"
 REPAIR_TITLE = "Convai MetaHuman Animations"
 
@@ -207,12 +210,38 @@ def editors():
     return instances
 
 
+def launcher_engine(association):
+    """Some Launcher installations have no per-version registry key."""
+    manifest = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Epic/UnrealEngineLauncher/LauncherInstalled.dat"
+    try:
+        data = json.loads(manifest.read_bytes())
+    except (OSError, ValueError):
+        return None
+    entries = data.get("InstallationList") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return None
+    roots = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("AppName") != f"UE_{association}":
+            continue
+        location = entry.get("InstallLocation")
+        if isinstance(location, str) and Path(location).is_absolute() and not location.startswith(("\\\\", "//")):
+            roots.add(Path(location))
+    return next(iter(roots)) if len(roots) == 1 else None
+
+
 def register_engine(association):
     import winreg
 
     if association in SUPPORTED_ENGINES:
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\EpicGames\Unreal Engine\{association}") as key:
-            return Path(winreg.QueryValueEx(key, "InstalledDirectory")[0])
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\EpicGames\Unreal Engine\{association}") as key:
+                return Path(winreg.QueryValueEx(key, "InstalledDirectory")[0])
+        except FileNotFoundError:
+            root = launcher_engine(association)
+            if root is None:
+                raise ValueError(f"Could not find a unique UE {association} installation. Specify --engine.") from None
+            return root
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\Epic Games\Unreal Engine\Builds") as key:
         return Path(winreg.QueryValueEx(key, association)[0])
 
@@ -334,10 +363,44 @@ def create(project, names=(), engine_override=None, engine_version=None):
     return {"created": str(project)}
 
 
-def install(project, engine_version, local_archive=None):
-    if engine_version != PINNED_ENGINE:
+def github_package(engine_version):
+    """Find the newest public binary for this engine. No credentials or project data are sent."""
+    name = f"Convai-UE{engine_version}.zip"
+    page = 1
+    while True:
+        url = f"https://api.github.com/repos/{REPO}/releases?per_page=30&page={page}"
+        with urllib.request.urlopen(url, timeout=20) as response:
+            releases = json.load(response)
+            more = 'rel="next"' in response.headers.get("Link", "")
+        if not isinstance(releases, list):
+            raise ValueError("Unexpected GitHub release response.")
+        for release in releases:
+            tag = release.get("tag_name", "")
+            if release.get("draft") or release.get("prerelease") or not re.fullmatch(r"v?\d[\w.-]*", tag):
+                continue
+            for asset in release.get("assets", []):
+                if asset.get("name") != name or asset.get("state") != "uploaded":
+                    continue
+                digest = asset.get("digest") or ""
+                if not re.fullmatch("sha256:[0-9a-f]{64}", digest):
+                    raise ValueError(f"GitHub has no verified digest for {tag}/{name}.")
+                return {"release": tag, "asset": name, "sha256": digest[7:],
+                        "url": f"{RELEASES}/download/{tag}/{name}"}
+        if not more:
+            return None
+        page += 1
+
+
+def install(project, engine_version, local_archive=None, *, github=None):
+    if not github and engine_version != PINNED_ENGINE:
         raise ValueError(f"No verified public SDK archive is configured for UE {engine_version}. "
                          "Install a Convai SDK built for this engine in the project or engine Plugins directory, then run status.")
+    if github:
+        package = github_package(engine_version)
+        if not package or package["release"] != github:
+            raise ValueError("The selected GitHub release is unavailable or changed. Check sdk-options again.")
+    else:
+        package = {"asset": ASSET, "url": RELEASE + ASSET, "sha256": DIGEST, "release": SDK_RELEASE}
     plugins = project.parent / "Plugins"
     plugins.mkdir(exist_ok=True)
     dest = plugins / "ConvAI"
@@ -345,22 +408,22 @@ def install(project, engine_version, local_archive=None):
         raise ValueError("Existing project plugin requires review before upgrade.")
     with tempfile.TemporaryDirectory(dir=plugins, prefix=".convai-install-") as staging:
         staging = Path(staging)
-        archive = staging / ASSET
-        source = local_archive.open("rb") if local_archive else urllib.request.urlopen(RELEASE + ASSET, timeout=90)
+        archive = staging / package["asset"]
+        source = local_archive.open("rb") if local_archive else urllib.request.urlopen(package["url"], timeout=90)
         with source as src, archive.open("xb") as out:
             digest = hashlib.sha256()
             for block in iter(lambda: src.read(1024 * 1024), b""):
                 digest.update(block)
                 out.write(block)
-        if digest.hexdigest() != DIGEST:
+        if digest.hexdigest() != package["sha256"]:
             raise ValueError("SDK archive digest mismatch.")
         payload = staging / "payload"
-        with zipfile.ZipFile(archive) as package:
-            descriptors = [PurePosixPath(n) for n in package.namelist() if PurePosixPath(n).name.lower() == "convai.uplugin"]
+        with zipfile.ZipFile(archive) as bundle:
+            descriptors = [PurePosixPath(n) for n in bundle.namelist() if PurePosixPath(n).name.lower() == "convai.uplugin"]
             if len(descriptors) != 1:
                 raise ValueError("Unexpected release archive layout.")
             root = descriptors[0].parent
-            for info in package.infolist():
+            for info in bundle.infolist():
                 path = PurePosixPath(info.filename)
                 if not path.is_relative_to(root) or info.is_dir():
                     continue
@@ -369,12 +432,19 @@ def install(project, engine_version, local_archive=None):
                 if not target.is_relative_to(payload) or any(":" in part or "\\" in part for part in relative.parts):
                     raise ValueError("Invalid SDK archive path.")
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with package.open(info) as src, target.open("xb") as out:
+                with bundle.open(info) as src, target.open("xb") as out:
                     shutil.copyfileobj(src, out)
         if not (payload / "Content/Skills/ConvaiQuickStart.uasset").is_file():
             raise ValueError("SDK archive has no QuickStart.")
+        if github:
+            descriptor = read_plugin(payload / "ConvAI.uplugin")
+            if ".".join(descriptor.get("EngineVersion", "").split(".")[:2]) != engine_version:
+                raise ValueError("Downloaded SDK targets a different Unreal version.")
+            for binary in ("UnrealEditor-Convai.dll", "UnrealEditor.modules"):
+                if not (payload / "Binaries/Win64" / binary).is_file():
+                    raise ValueError("The downloaded SDK lacks Windows editor binaries.")
         payload.rename(dest)
-    return {"installed": str(dest), "release": SDK_RELEASE}
+    return {"installed": str(dest), "release": package["release"]}
 
 
 def addresses(pid):
@@ -634,7 +704,7 @@ def replacement_port(old):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("list", "create", "enable-plugins", "install-sdk", "status", "setup-codex",
+    parser.add_argument("action", choices=("list", "create", "enable-plugins", "sdk-options", "install-sdk", "status", "setup-codex",
                                            "connect", "skills", "call", "answer-animation-repair", "decline-animation-repair"))
     parser.add_argument("project", nargs="?")
     parser.add_argument("tool", nargs="?")
@@ -644,6 +714,7 @@ def main():
     parser.add_argument("--cloud-avatars", action="store_true", help="require the SDK's Cloud Avatars editor module")
     parser.add_argument("--require-release", action="store_true", help=f"require SDK release {SDK_RELEASE}")
     parser.add_argument("--archive", type=Path, help="install-sdk only: verify and install a cached release ZIP")
+    parser.add_argument("--github", metavar="TAG", help="install-sdk only: install the GitHub release chosen from sdk-options")
     parser.add_argument("--port", type=int, help="setup-codex only: choose the project's persistent MCP port")
     parser.add_argument("--prompt", help="one-time animation repair prompt token from status")
     parser.add_argument("--choice", choices=("yes", "no"), help="answer-animation-repair only: the user's choice")
@@ -666,6 +737,8 @@ def main():
         parser.error("enable-plugins requires at least one --enable-plugin NAME")
     if args.archive is not None and args.action != "install-sdk":
         parser.error("--archive applies only to install-sdk")
+    if args.github is not None and (not args.github or args.action != "install-sdk" or args.archive or args.require_release):
+        parser.error("Use --github TAG with install-sdk alone.")
     if args.port is not None and (args.action != "setup-codex" or not 0 < args.port <= 65535):
         parser.error("--port requires setup-codex and a port from 1 to 65535")
     if args.offscreen and args.action not in ("setup-codex", "connect"):
@@ -717,12 +790,12 @@ def run_project(args, project):
     compatible = skill and matches_engine and (not args.cloud_avatars or cloud_avatars) and (not args.require_release or matches_release)
     native_setup = False
     can_move_port = False
-    if installed and args.action in ("status", "setup-codex", "connect"):
+    if installed and args.action in ("status", "sdk-options", "setup-codex", "connect"):
         header = installed / "Source/ConvaiEditor/Public/Services/Mcp/ConvaiMcpSetup.h"
         contract = header.read_bytes() if header.is_file() else b""
         native_setup = b"ApplyRequestedCodexTransport(" in contract
         can_move_port = b"ConvaiSetupMoveFromPort" in contract
-    if args.action == "status":
+    if args.action in ("status", "sdk-options"):
         status = {"project": str(project), "engine": str(engine), "engineVersion": engine_version, "pid": pid, "sdk": str(installed) if installed else None,
                   "sdkVersion": sdk_version, "supportedRelease": supported_release, "compatible": compatible,
                   "quickStartAsset": skill, "cloudAvatars": cloud_avatars, "nativeCodexSetup": native_setup}
@@ -735,12 +808,22 @@ def run_project(args, project):
                 base = prompt_directory(project) / f"{pid}-{token}"
                 status["animationRepairCliChoices"] = (["yes", "no"] if marker_matches_project(
                     base.with_suffix(".can-accept"), project) else ["no"])
+        if args.action == "sdk-options" and not installed:
+            status["fab"] = FAB
+            try:
+                status["github"] = github_package(engine_version)
+            except (OSError, ValueError, http.client.HTTPException) as error:
+                status["githubError"] = f"Could not verify GitHub availability: {error}"
         return status
     if args.action == "install-sdk":
         if compatible:
             return {"reused": str(installed)}
         if pid:
             raise ValueError("Let the user save and close the selected editor before installing its project SDK.")
+        if getattr(args, "github", None):
+            if installed:
+                raise ValueError("Review the existing Convai installation before changing it.")
+            return install(project, engine_version, github=args.github)
         if installed and installed.is_relative_to(project.parent):
             raise ValueError("Review the existing project SDK before upgrading it.")
         return install(project, engine_version, args.archive)

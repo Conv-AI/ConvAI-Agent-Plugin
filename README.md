@@ -33,8 +33,10 @@ CI fails if they drift.
 
 With UE 5.8 or 5.9 installed, tell Codex what you want to build or change. Choose an
 open project, a project on disk, or a folder and engine version for a new one.
-For UE 5.9, install a Convai SDK built for that engine in the project or engine Plugins directory. The setup skill
-checks the SDK, connects to the selected editor, and reads its ConvaiQuickStart.
+Codex checks the project and engine for Convai. If it is missing, you can install
+it from Fab or ask Codex to install the newest matching GitHub release into the
+project when available. Codex verifies the SDK, connects to the selected editor,
+and reads its ConvaiQuickStart.
 Codex can then discover that editor's tools and use them to work on your project.
 For voice, Codex asks you to finish sign-in in Unreal’s Convai window and
 continues building while you do. If an open editor requires a plugin restart,
