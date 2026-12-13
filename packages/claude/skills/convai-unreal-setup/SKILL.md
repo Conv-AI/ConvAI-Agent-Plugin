@@ -8,4 +8,4 @@ description: Open, create or connect to a Windows Unreal Engine 5.8 or 5.9 proje
 3. Enable Convai and connect to that project. Reuse its server or start it on a free port. Wait for assets to finish loading.
 4. Preserve other editors and unsaved work. For animation repair, use the user's explicit choice for the affected installation or ask.
 5. Read the selected editor's `availableSkills`, load `ConvaiQuickStart`, and follow its guidance.
-6. Use the workspace authoring skill for the hosted character. For live speech, offer Unreal's separate [runtime sign-in](references/windows.md#runtime-sign-in).
+6. Use the workspace authoring skill for the hosted character. Reuse the chosen connection. Follow its account guidance before presenting a choice. For live speech, offer Unreal's separate [runtime sign-in](references/windows.md#runtime-sign-in).
