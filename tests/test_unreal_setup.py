@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import socket
+import sys
 import tempfile
 import unittest
 from argparse import Namespace
@@ -14,10 +15,21 @@ import zipfile
 SCRIPT = Path(__file__).resolve().parents[1] / "shared/skills/convai-unreal-setup/scripts/unreal.py"
 spec = importlib.util.spec_from_file_location("unreal_setup", SCRIPT)
 setup = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(setup)
+with patch.object(sys, "dont_write_bytecode", True):
+    spec.loader.exec_module(setup)
 
 
 class UnrealSetupTests(unittest.TestCase):
+    def test_sign_in_precedes_authoring_and_points_to_native_flow(self):
+        skill = SCRIPT.parents[1]
+        steps = (skill / "SKILL.md").read_text(encoding="utf-8")
+        instructions = (skill / "references/windows.md").read_text(encoding="utf-8")
+        self.assertLess(steps.index("references/windows.md#runtime-sign-in"),
+                        steps.index("workspace authoring"))
+        flow = instructions.split("## Runtime sign-in", 1)[1].split("\n## ", 1)[0]
+        self.assertLess(flow.index("GetConvaiRuntimeStatus"), flow.index("OpenConvaiSignIn"))
+        self.assertIn("Connect Convai Account", flow)
+
     def test_sdk_options_reuses_marketplace_and_never_replaces_it(self):
         with tempfile.TemporaryDirectory() as folder:
             engine = Path(folder, "UE")
@@ -608,7 +620,8 @@ class UnrealSetupTests(unittest.TestCase):
     def test_viewport_capture_passes_native_optional_arguments_as_null(self):
         viewport_spec = importlib.util.spec_from_file_location("viewport", SCRIPT.with_name("viewport.py"))
         viewport = importlib.util.module_from_spec(viewport_spec)
-        viewport_spec.loader.exec_module(viewport)
+        with patch.object(sys, "dont_write_bytecode", True):
+            viewport_spec.loader.exec_module(viewport)
         data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jCxkAAAAASUVORK5CYII="
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp, "Demo.uproject")

@@ -38,4 +38,6 @@ For an answer listed in `animationRepairCliChoices`, run `answer-animation-repai
 
 ## Runtime sign-in
 
-Workspace sign-in enables hosted authoring. For speech, check the project's Convai account when Unreal opens. If needed, invite the user to click **Sign in** in the Convai window. Continue independent scene work while they sign in. Bind the intended character ID and verify a real reply in Play. Keep credentials in the native sign-in flow.
+The authoring connection manages hosted characters. Unreal needs its own runtime access. As soon as the project connects, check `GetConvaiRuntimeStatus`. If Missing or Rejected, call `OpenConvaiSignIn` once in the visible editor. On Welcome, ask the user to click **Connect Convai Account** in Unreal and finish in their browser. If already authenticating, wait. If already configured, skip the prompt. Follow ConvaiProjectSetup for other states. Keep credentials in the native flow.
+
+While waiting, continue independent work. Recheck after sign-in or a restart. Bind the intended character ID, reopen the saved level and verify a real reply and the requested actions in Play. If blocked, explain what remains untested.
