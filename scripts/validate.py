@@ -266,6 +266,13 @@ def main() -> int:
                 not SECRET.search(text),
                 f"{rel}: looks like it contains a credential",
             )
+            # The Unreal helper connects to the editor on this computer.
+            # Only its fixed loopback declaration is allowed. Scan every other line.
+            if rel.as_posix() in {
+                f"{root}/skills/convai-unreal-setup/scripts/unreal.py"
+                for root in ("shared", "packages/openai", "packages/claude", "packages/grok-bot")
+            }:
+                text = re.sub(r'^LOOPBACK = "127\.0\.0\.1"$', "", text, count=1, flags=re.M)
             check(
                 not NON_PROD_HOST.search(text),
                 f"{rel}: references a non-production host",

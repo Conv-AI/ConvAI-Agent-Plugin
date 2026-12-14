@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added a Windows setup skill for Unreal Engine 5.8 and 5.9 that connects Codex to the selected project and guides users through Convai sign-in.
+
 ## 0.3.0
 
 - Plugin ID renamed from `convai-character-authoring` to `convai-agent-authoring` in every package (OpenAI, Claude Code, Grok Bot) and both marketplaces; release ZIPs are now `convai-agent-authoring-<platform>-<version>.zip`. Claude Code users reinstall with `/plugin install convai-agent-authoring@convai`. The ChatGPT listing was approved under the old ID, so check the portal accepts the renamed package before publishing.

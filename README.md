@@ -29,6 +29,14 @@ scripts/validate.py            # release checks (versions, prod URL, scopes, sec
 `packages/*/skills/` are generated: edit `shared/skills/` and run `python3 scripts/build.py`.
 CI fails if they drift.
 
+### Unreal Engine on Windows
+
+Ask Codex to create a project or open one in Unreal Engine 5.8 or 5.9.
+It checks for the Convai SDK and offers installation options if needed.
+When Unreal opens, use **Connect Convai Account** if prompted. This step
+connects the running project to Convai. Codex uses the editor's tools to
+build the scene and test your agent in Play.
+
 ## Install
 
 ### ChatGPT and Codex
