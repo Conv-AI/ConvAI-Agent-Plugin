@@ -104,6 +104,7 @@ def main() -> int:
     openai = load("packages/openai/plugin.json")
     claude = load("packages/claude/.claude-plugin/plugin.json")
     grok = load("packages/grok-bot/.cursor-plugin/plugin.json")
+    antigravity = load("packages/antigravity/plugin.json")
     cursor_market = load(".cursor-plugin/marketplace.json")
     market = load(".claude-plugin/marketplace.json")
     entry = next(
@@ -114,7 +115,7 @@ def main() -> int:
 
     # One product, one version everywhere.
     check(
-        openai["name"] == claude["name"] == grok["name"],
+        openai["name"] == claude["name"] == grok["name"] == antigravity["name"],
         "plugin names differ between packages",
     )
     check(entry is not None, "marketplace does not list the Claude plugin")
@@ -127,6 +128,7 @@ def main() -> int:
         openai["version"],
         claude["version"],
         grok["version"],
+        antigravity["version"],
         market.get("version"),
         entry and entry.get("version"),
     }
@@ -143,6 +145,7 @@ def main() -> int:
         "packages/openai/mcp.json",
         "packages/claude/.mcp.json",
         "packages/grok-bot/mcp.json",
+        "packages/antigravity/mcp_config.json",
     ):
         if not (ROOT / rel).is_file():
             errors.append(
@@ -159,6 +162,11 @@ def main() -> int:
                 check(
                     server.get("auth", {}).get("CLIENT_ID") == "grok-bot",
                     f"{rel}:{name} auth.CLIENT_ID must be grok-bot (no DCR on Convai Auth)",
+                )
+            if rel.startswith("packages/antigravity/"):
+                check(
+                    server.get("oauth") == {"clientId": "antigravity"},
+                    f"{rel}:{name} oauth must be the public client antigravity (no DCR on Convai Auth)",
                 )
             requested = set(server.get("scopes", []))
             requested |= set(server.get("auth", {}).get("scopes", []))
@@ -199,6 +207,22 @@ def main() -> int:
             str(ui.get(key, "")).startswith("https://"),
             f"OpenAI interface.{key} must be an https URL",
         )
+
+    # Antigravity Marketplace listing: required manifest fields, README and logo.
+    for key in ("name", "displayName", "description", "version", "logo", "suggestedPrompts", "author"):
+        check(bool(antigravity.get(key)), f"packages/antigravity/plugin.json missing {key}")
+    check(
+        antigravity.get("suggestedPrompts") == cases["starterPrompts"],
+        "Antigravity suggestedPrompts differ from shared/review-cases.json starterPrompts",
+    )
+    check(
+        (ROOT / "packages/antigravity" / str(antigravity.get("logo", ""))).is_file(),
+        "Antigravity logo is not a file in packages/antigravity",
+    )
+    check(
+        (ROOT / "packages/antigravity/README.md").is_file(),
+        "packages/antigravity/README.md is missing (shown on the Marketplace listing)",
+    )
 
     # Brand assets referenced by the OpenAI listing must ship in the package.
     for key in ("logo", "composerIcon"):

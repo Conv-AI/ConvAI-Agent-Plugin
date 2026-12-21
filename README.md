@@ -1,6 +1,6 @@
 # Convai Agent Authoring - agent plugins
 
-Plugin packages that let ChatGPT, Codex, Claude and Claude Code build and manage Convai
+Plugin packages that let ChatGPT, Codex, Claude, Claude Code and Antigravity build and manage Convai
 agents through the Convai MCP server (`https://mcp-api.convai.com/mcp`). Users sign in
 with their Convai account (OAuth 2.1 at `https://login.convai.com`); the packages contain no
 credentials.
@@ -20,6 +20,8 @@ packages/
     .claude-plugin/plugin.json  .mcp.json  skills/
   grok-bot/                    # Grok Bot plugin (Cursor plugin format)
     .cursor-plugin/plugin.json  mcp.json  assets/  skills/  LICENSE (Apache-2.0)
+  antigravity/                 # Google Antigravity plugin (native format)
+    plugin.json  mcp_config.json  assets/  skills/  README.md
 .claude-plugin/marketplace.json  # this repo is a Claude Code marketplace
 .cursor-plugin/marketplace.json  # and a Cursor / Grok Bot marketplace (packages/grok-bot)
 scripts/build.py               # sync skills, --check for drift, --zip
@@ -60,6 +62,17 @@ plan permissions.
 Use Settings -> Connectors -> Convai when available in your directory, or add a
 custom connector with URL `https://mcp-api.convai.com/mcp` and OAuth Client ID `claude`.
 
+### Antigravity
+
+The Antigravity package is not listed in the Antigravity Marketplace yet, and Convai
+sign-in for it is not enabled in production yet. To check the package from a checkout:
+
+```text
+agy plugin validate --strict ./packages/antigravity
+agy plugin install ./packages/antigravity
+/mcp        # convai -> sign in with your Convai account
+```
+
 ## Capabilities and limits
 
 The plugin supports authorized agent inspection, character authoring, narrative
@@ -84,6 +97,7 @@ Use the [Convai Developer Forum](https://forum.convai.com) for support.
 python3 scripts/build.py && python3 scripts/validate.py
 python3 -m unittest discover -s tests
 claude plugin validate packages/claude --strict && claude plugin validate .
+agy plugin validate --strict packages/antigravity   # needs the Antigravity CLI; not run in CI
 ```
 
 Build local archives with `python3 scripts/build.py --zip`. Building an archive

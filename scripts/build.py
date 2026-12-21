@@ -23,8 +23,14 @@ PACKAGES = {
     "openai": ROOT / "packages" / "openai",
     "claude": ROOT / "packages" / "claude",
     "grok-bot": ROOT / "packages" / "grok-bot",
+    "antigravity": ROOT / "packages" / "antigravity",
 }
-MCP_FILES = {"openai": "mcp.json", "claude": ".mcp.json", "grok-bot": "mcp.json"}
+MCP_FILES = {
+    "openai": "mcp.json",
+    "claude": ".mcp.json",
+    "grok-bot": "mcp.json",
+    "antigravity": "mcp_config.json",
+}
 
 
 def drifted(a: Path, b: Path) -> bool:

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "convai": {
+      "url": "https://mcp-api.convai.com/mcp",
+      "oauth": {
+        "clientId": "antigravity"
+      }
+    }
+  }
+}
