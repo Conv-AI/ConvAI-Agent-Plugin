@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Antigravity package (`packages/antigravity`): native `plugin.json` with the Marketplace listing fields, the four skills, a logo, a listing README and `mcp_config.json` with the static OAuth client `antigravity` (Convai Auth has no dynamic client registration). Not submitted to the Antigravity Marketplace yet; `scripts/build.py --zip` now also writes `convai-agent-authoring-antigravity-<version>.zip`.
+
 ## 0.3.0
 
 - Plugin ID renamed from `convai-character-authoring` to `convai-agent-authoring` in every package (OpenAI, Claude Code, Grok Bot) and both marketplaces; release ZIPs are now `convai-agent-authoring-<platform>-<version>.zip`. Claude Code users reinstall with `/plugin install convai-agent-authoring@convai`. The ChatGPT listing was approved under the old ID, so check the portal accepts the renamed package before publishing.

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "convai-agent-authoring",
+  "displayName": "Convai Agent Authoring",
+  "version": "0.3.0",
+  "description": "Create, edit, review and release Convai agents: backstory, voice, narrative and knowledge links, with version compare, release and rollback.",
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "List my Convai agents and summarize each one in a sentence.",
+    "Create a Convai agent named Captain Mira, a retired starship pilot who runs a spaceport cafe.",
+    "What changed in my agent's draft since the last released version?"
+  ],
+  "author": {
+    "name": "Convai",
+    "email": "support@convai.com",
+    "url": "https://convai.com"
+  },
+  "homepage": "https://convai.com",
+  "repository": "https://github.com/Conv-AI/ConvAI-Agent-Plugin",
+  "license": "LicenseRef-Convai-Proprietary",
+  "keywords": [
+    "convai",
+    "agents",
+    "conversational-ai",
+    "agent-authoring"
+  ]
+}
