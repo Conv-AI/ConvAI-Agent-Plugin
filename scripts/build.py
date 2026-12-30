@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Copy shared/skills into every platform package.
+"""Copy shared/skills into the platform packages.
+
+Every skill goes to every platform unless shared/skill-targets.json lists the
+platforms it is for.
 
   python3 scripts/build.py          # sync skills from shared/skills
   python3 scripts/build.py --check  # fail if a package's skills drifted
@@ -19,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SHARED = ROOT / "shared" / "skills"
+TARGETS = ROOT / "shared" / "skill-targets.json"
 PACKAGES = {
     "openai": ROOT / "packages" / "openai",
     "claude": ROOT / "packages" / "claude",
@@ -42,9 +46,37 @@ def drifted(a: Path, b: Path) -> bool:
     return any(drifted(a / d, b / d) for d in cmp.common_dirs)
 
 
-def sync(dest: Path) -> None:
+def skills_by_platform() -> dict[str, set[str]]:
+    """Return the skill names each platform package ships."""
+    skills = {path.name for path in SHARED.iterdir() if path.is_dir()}
+    targets = json.loads(TARGETS.read_text())
+    for skill, platforms in targets.items():
+        if skill not in skills:
+            raise ValueError(f"{TARGETS.name}: {skill!r} is not a skill in shared/skills")
+        if not isinstance(platforms, list) or not platforms:
+            raise ValueError(f"{TARGETS.name}: {skill!r} must list at least one platform")
+        unknown = [name for name in platforms if name not in PACKAGES]
+        if unknown:
+            raise ValueError(f"{TARGETS.name}: {skill!r} has unknown platforms {unknown}")
+    return {
+        platform: {
+            skill for skill in skills if platform in targets.get(skill, PACKAGES)
+        }
+        for platform in PACKAGES
+    }
+
+
+def package_drifted(dest: Path, skills: set[str]) -> bool:
+    if not dest.is_dir() or {path.name for path in dest.iterdir()} != skills:
+        return True
+    return any(drifted(SHARED / skill, dest / skill) for skill in skills)
+
+
+def sync(dest: Path, skills: set[str]) -> None:
     shutil.rmtree(dest, ignore_errors=True)
-    shutil.copytree(SHARED, dest)
+    dest.mkdir(parents=True)
+    for skill in sorted(skills):
+        shutil.copytree(SHARED / skill, dest / skill)
 
 
 def version() -> str:
@@ -69,11 +101,17 @@ def main() -> int:
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
 
+    try:
+        shipped = skills_by_platform()
+    except (OSError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
     if args.check:
         bad = [
             name
             for name, pkg in PACKAGES.items()
-            if drifted(SHARED, pkg / "skills")
+            if package_drifted(pkg / "skills", shipped[name])
         ]
         if bad:
             print(
@@ -85,8 +123,8 @@ def main() -> int:
         print("skills in sync")
         return 0
 
-    for pkg in PACKAGES.values():
-        sync(pkg / "skills")
+    for name, pkg in PACKAGES.items():
+        sync(pkg / "skills", shipped[name])
     print(f"synced skills into {', '.join(f'packages/{name}' for name in PACKAGES)}")
 
     if args.mcp_url:

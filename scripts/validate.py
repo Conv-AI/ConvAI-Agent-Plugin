@@ -61,10 +61,10 @@ def check(cond: bool, msg: str) -> None:
         errors.append(msg)
 
 
-def public_documentation_errors(text: str) -> list[str]:
-    """Keep private operational references out of the public entry point."""
+def public_documentation_errors(text: str, name: str = "README.md") -> list[str]:
+    """Keep private operational references out of the public documentation."""
     return [
-        f"README.md: {message}"
+        f"{name}: {message}"
         for pattern, message in (
             (SECRET, "looks like it contains a credential"),
             (NON_PROD_HOST, "references a non-production host"),
@@ -99,7 +99,8 @@ def main() -> int:
         help="convai-api-mcp operation-catalog.v1.json",
     )
     args = parser.parse_args()
-    errors.extend(public_documentation_errors((ROOT / "README.md").read_text()))
+    for name in ("README.md", "CONTRIBUTING.md"):
+        errors.extend(public_documentation_errors((ROOT / name).read_text(), name))
 
     openai = load("packages/openai/plugin.json")
     claude = load("packages/claude/.claude-plugin/plugin.json")
