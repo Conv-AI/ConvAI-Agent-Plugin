@@ -125,6 +125,13 @@ def main() -> int:
         == ["packages/grok-bot"],
         ".cursor-plugin/marketplace.json must list the Grok Bot plugin once, source packages/grok-bot",
     )
+    display_names = {
+        openai["extensions"]["com.openai"]["interface"].get("displayName"),
+        claude.get("displayName"),
+        antigravity.get("displayName"),
+        entry and entry.get("displayName"),
+    }
+    check(display_names == {"Convai"}, f"display names must all be Convai: {sorted(map(str, display_names))}")
     versions = {
         openai["version"],
         claude["version"],

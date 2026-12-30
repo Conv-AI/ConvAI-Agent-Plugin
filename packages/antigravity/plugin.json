@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "convai-agent-authoring",
-  "displayName": "Convai Agent Authoring",
+  "displayName": "Convai",
   "version": "0.3.0",
   "description": "Create, edit, review and release Convai agents: backstory, voice, narrative and knowledge links, with version compare, release and rollback.",
   "logo": "assets/logo.png",

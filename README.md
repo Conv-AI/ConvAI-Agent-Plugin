@@ -1,4 +1,4 @@
-# Convai Agent Authoring - agent plugins
+# Convai plugin for AI apps
 
 One Convai plugin, packaged for each AI app. It lets ChatGPT, Codex, Claude, Claude Code, Grok Bot
 and Antigravity build and manage Convai agents through the Convai MCP server
@@ -36,10 +36,11 @@ CI fails if they drift. See [CONTRIBUTING.md](CONTRIBUTING.md) before changing o
 
 ### ChatGPT and Codex
 
-Install [Convai Agent Authoring](https://chatgpt.com/plugins/plugin_asdk_app_6ac4cf6467048191a51888a2600180da)
+Install [Convai](https://chatgpt.com/plugins/plugin_asdk_app_6ac4cf6467048191a51888a2600180da)
 from your application's plugin directory and sign in with your Convai account
-when prompted. Review the requested permissions before approving access. You do
-not need an API key, the Convai CLI, or a local MCP server.
+when prompted. The directory shows it as **Convai Agent Authoring** until the
+renamed listing is published. Review the requested permissions before approving
+access. You do not need an API key, the Convai CLI, or a local MCP server.
 
 The published OpenAI package is **0.2.9**, with package ID
 `convai-character-authoring`. The **0.3.0** rename to `convai-agent-authoring` in
