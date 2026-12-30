@@ -1,8 +1,8 @@
 # Contributing
 
-This repository holds one Convai plugin, packaged for each supported AI app. Creating and managing
-Convai agents is its core. Add workflows for a game engine or another tool as skills in this plugin,
-not as a separate plugin.
+This repository holds the Convai plugin, packaged for each supported AI app. Creating and managing
+Convai agents is its core. Workflows for a game engine or another tool are added as skills here, not
+in a separate repository.
 
 This repository is public. Keep credentials, customer data, internal links and non-production
 endpoints out of files, commits and pull requests.
@@ -32,7 +32,7 @@ Do not edit `packages/*/skills/`. The build replaces those folders with copies f
 
    ```json
    {
-     "example-engine-setup": ["openai", "claude"]
+     "example-engine-setup": ["claude"]
    }
    ```
 
@@ -45,10 +45,21 @@ Do not edit `packages/*/skills/`. The build replaces those folders with copies f
 Agent authoring must keep working on the web, without a game engine or other local software.
 
 - Put local steps in their own skill, and have it check that the required software is available.
-- Do not set `requires_local_executor` in the OpenAI package. It marks the whole plugin as desktop-only.
-- OpenAI treats [plugins that call local programs](https://developers.openai.com/plugins/deploy/desktop-only)
-  as desktop-only. Ask a maintainer to confirm how the listing will be affected before adding such a
-  skill to the `openai` platform.
+- Do not add these skills to the `openai` platform or set `requires_local_executor` there. OpenAI treats
+  [plugins that call local programs](https://developers.openai.com/plugins/deploy/desktop-only) as
+  desktop-only, and that applies to the whole plugin.
+- For ChatGPT and Codex, ship them in a separate desktop add-on package built from the same
+  `shared/skills/`. Do not copy the authoring skills into it; point users to the Convai plugin instead.
+  No add-on package exists yet, so agree on the package with a maintainer first.
+
+## Change IDs or sign-in settings
+
+Discuss these changes with a maintainer first. They can break existing installs.
+
+- The OpenAI package ID stays `convai-character-authoring`. The other packages use
+  `convai-agent-authoring`. Change the display name if you only want to rename what users see.
+- `packages/openai/mcp.json` must contain the complete sign-in block, even when a release changes only
+  skills. `scripts/validate.py` checks both rules.
 
 ## Check your change
 
@@ -88,4 +99,4 @@ Convai maintainers handle releases. Merging a pull request does not update the C
 For the OpenAI listing, follow the
 [submission guide](https://developers.openai.com/plugins/deploy/submission). If only skills or listing
 text changed, publish the metadata and skills without an MCP update. Publishing an MCP update makes
-users who signed in with OAuth reconnect.
+users who signed in with OAuth reconnect, and clears any live setting that the portal marks **Removed**.

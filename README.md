@@ -42,9 +42,9 @@ when prompted. The directory shows it as **Convai Agent Authoring** until the
 renamed listing is published. Review the requested permissions before approving
 access. You do not need an API key, the Convai CLI, or a local MCP server.
 
-The published OpenAI package is **0.2.9**, with package ID
-`convai-character-authoring`. The **0.3.0** rename to `convai-agent-authoring` in
-this repository does not establish that the renamed package is published.
+The published OpenAI package is **0.2.9**. Its package ID is
+`convai-character-authoring`, which stays the same in later versions. The other
+packages use `convai-agent-authoring`.
 
 For a first read, ask: "List my Convai agents." Choose an agent from the returned
 list and ask for its saved configuration. Specify the intended Workspace when

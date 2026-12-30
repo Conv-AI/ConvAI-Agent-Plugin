@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "convai-agent-authoring",
-  "version": "0.3.0",
+  "name": "convai-character-authoring",
+  "version": "0.4.0",
   "description": "Create, edit, review and release Convai agents.",
   "author": {
     "name": "Convai",
@@ -42,7 +42,7 @@
         "composerIcon": "./assets/composer-icon.png"
       },
       "publication": {
-        "release_notes": "Create and manage Convai agents, inspect their settings and narratives, compare drafts with saved versions, and connect existing knowledge documents. Includes Workspace-aware authoring and confirmation before changes.",
+        "release_notes": "The plugin is now called Convai. Create and manage Convai agents, inspect their settings and narratives, compare drafts with saved versions, and connect existing knowledge documents. Includes Workspace-aware authoring and confirmation before changes.",
         "countries": []
       }
     }

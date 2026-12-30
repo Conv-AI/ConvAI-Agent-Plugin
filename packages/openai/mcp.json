@@ -8,10 +8,10 @@
         "com.openai": {
           "auth": {
             "type": "oauth",
+            "authorizationUrl": "https://login.convai.com/auth/oauth/authorize",
+            "tokenUrl": "https://login.convai.com/auth/oauth/token",
             "client": {
-              "mode": "provided",
-              "clientId": "chatgpt",
-              "tokenEndpointAuthMethod": "none"
+              "mode": "cimd"
             }
           }
         }
