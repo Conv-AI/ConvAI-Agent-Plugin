@@ -16,6 +16,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PRODUCTION_MCP_URL = "https://mcp-api.convai.com/mcp"
+# The approved ChatGPT listing uses this ID. OpenAI requires it to stay stable.
+OPENAI_PLUGIN_ID = "convai-character-authoring"
+OPENAI_AUTH = {
+    "type": "oauth",
+    "authorizationUrl": "https://login.convai.com/auth/oauth/authorize",
+    "tokenUrl": "https://login.convai.com/auth/oauth/token",
+    "client": {"mode": "cimd"},
+}
 # Scopes that may be requested: the union of the MCP catalog's required and
 # conditional scopes. knowledge-bank:write is conditional on character writes
 # that touch knowledge associations (Character API enforces it).
@@ -61,10 +69,10 @@ def check(cond: bool, msg: str) -> None:
         errors.append(msg)
 
 
-def public_documentation_errors(text: str) -> list[str]:
-    """Keep private operational references out of the public entry point."""
+def public_documentation_errors(text: str, name: str = "README.md") -> list[str]:
+    """Keep private operational references out of the public documentation."""
     return [
-        f"README.md: {message}"
+        f"{name}: {message}"
         for pattern, message in (
             (SECRET, "looks like it contains a credential"),
             (NON_PROD_HOST, "references a non-production host"),
@@ -99,7 +107,8 @@ def main() -> int:
         help="convai-api-mcp operation-catalog.v1.json",
     )
     args = parser.parse_args()
-    errors.extend(public_documentation_errors((ROOT / "README.md").read_text()))
+    for name in ("README.md", "CONTRIBUTING.md"):
+        errors.extend(public_documentation_errors((ROOT / name).read_text(), name))
 
     openai = load("packages/openai/plugin.json")
     claude = load("packages/claude/.claude-plugin/plugin.json")
@@ -115,8 +124,12 @@ def main() -> int:
 
     # One product, one version everywhere.
     check(
-        openai["name"] == claude["name"] == grok["name"] == antigravity["name"],
+        claude["name"] == grok["name"] == antigravity["name"],
         "plugin names differ between packages",
+    )
+    check(
+        openai["name"] == OPENAI_PLUGIN_ID,
+        f"packages/openai/plugin.json name must stay {OPENAI_PLUGIN_ID}",
     )
     check(entry is not None, "marketplace does not list the Claude plugin")
     check(
@@ -124,6 +137,13 @@ def main() -> int:
         == ["packages/grok-bot"],
         ".cursor-plugin/marketplace.json must list the Grok Bot plugin once, source packages/grok-bot",
     )
+    display_names = {
+        openai["extensions"]["com.openai"]["interface"].get("displayName"),
+        claude.get("displayName"),
+        antigravity.get("displayName"),
+        entry and entry.get("displayName"),
+    }
+    check(display_names == {"Convai"}, f"display names must all be Convai: {sorted(map(str, display_names))}")
     versions = {
         openai["version"],
         claude["version"],
@@ -158,6 +178,11 @@ def main() -> int:
                 server.get("url") == PRODUCTION_MCP_URL,
                 f"{rel}:{name} url must be {PRODUCTION_MCP_URL}",
             )
+            if rel.startswith("packages/openai/"):
+                check(
+                    server.get("extensions", {}).get("com.openai", {}).get("auth") == OPENAI_AUTH,
+                    f"{rel}:{name} auth must match the reviewed OpenAI sign-in settings",
+                )
             if rel.startswith("packages/grok-bot/"):
                 check(
                     server.get("auth", {}).get("CLIENT_ID") == "grok-bot",

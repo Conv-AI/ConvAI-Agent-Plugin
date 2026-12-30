@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.4.0
+
+- The OpenAI package uses its published ID, `convai-character-authoring`, again. The 0.3.0 rename was never published there. Other packages keep `convai-agent-authoring`.
+- The OpenAI package declares its sign-in endpoints and uses a client ID metadata document (CIMD), matching the published ChatGPT connection. OpenAI requires the endpoints in every upload.
+- The plugin display name is now "Convai" instead of "Convai Agent Authoring". The plugin ID and install commands are unchanged. The ChatGPT listing keeps its old name until an update is published.
+- `shared/skill-targets.json` can limit a skill to selected platforms. No skill is limited yet, so package contents are unchanged.
+- Added `CONTRIBUTING.md` with the repository layout, skill workflow, checks and release steps.
 - Antigravity package (`packages/antigravity`): native `plugin.json` with the Marketplace listing fields, the four skills, a logo, a listing README and `mcp_config.json` with the static OAuth client `antigravity` (Convai Auth has no dynamic client registration). Not submitted to the Antigravity Marketplace yet; `scripts/build.py --zip` now also writes `convai-agent-authoring-antigravity-<version>.zip`.
 
 ## 0.3.0

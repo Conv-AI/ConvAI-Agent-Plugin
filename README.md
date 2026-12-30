@@ -1,9 +1,9 @@
-# Convai Agent Authoring - agent plugins
+# Convai plugin for AI apps
 
-Plugin packages that let ChatGPT, Codex, Claude, Claude Code and Antigravity build and manage Convai
-agents through the Convai MCP server (`https://mcp-api.convai.com/mcp`). Users sign in
-with their Convai account (OAuth 2.1 at `https://login.convai.com`); the packages contain no
-credentials.
+One Convai plugin, packaged for each AI app. It lets ChatGPT, Codex, Claude, Claude Code, Grok Bot
+and Antigravity build and manage Convai agents through the Convai MCP server
+(`https://mcp-api.convai.com/mcp`). Users sign in with their Convai account (OAuth 2.1 at
+`https://login.convai.com`); the packages contain no credentials.
 
 ```text
 shared/
@@ -12,6 +12,7 @@ shared/
     agent-author/              # create / edit / delete, narrative, functions
     agent-version-review/      # diff, release, promote, roll back
     agent-knowledge/           # connect existing knowledge documents
+  skill-targets.json           # limits a skill to some platforms; the default is all
   review-cases.json            # starter prompts and synthetic verification scenarios
 packages/
   openai/                      # OpenAI portable plugin (ChatGPT + Codex)
@@ -29,20 +30,21 @@ scripts/validate.py            # release checks (versions, prod URL, scopes, sec
 ```
 
 `packages/*/skills/` are generated: edit `shared/skills/` and run `python3 scripts/build.py`.
-CI fails if they drift.
+CI fails if they drift. See [CONTRIBUTING.md](CONTRIBUTING.md) before changing or adding a skill.
 
 ## Install
 
 ### ChatGPT and Codex
 
-Install [Convai Agent Authoring](https://chatgpt.com/plugins/plugin_asdk_app_6ac4cf6467048191a51888a2600180da)
+Install [Convai](https://chatgpt.com/plugins/plugin_asdk_app_6ac4cf6467048191a51888a2600180da)
 from your application's plugin directory and sign in with your Convai account
-when prompted. Review the requested permissions before approving access. You do
-not need an API key, the Convai CLI, or a local MCP server.
+when prompted. The directory shows it as **Convai Agent Authoring** until the
+renamed listing is published. Review the requested permissions before approving
+access. You do not need an API key, the Convai CLI, or a local MCP server.
 
-The published OpenAI package is **0.2.9**, with package ID
-`convai-character-authoring`. The **0.3.0** rename to `convai-agent-authoring` in
-this repository does not establish that the renamed package is published.
+The published OpenAI package is **0.2.9**. Its package ID is
+`convai-character-authoring`, which stays the same in later versions. The other
+packages use `convai-agent-authoring`.
 
 For a first read, ask: "List my Convai agents." Choose an agent from the returned
 list and ask for its saved configuration. Specify the intended Workspace when
@@ -91,16 +93,7 @@ Review Convai's [Privacy Policy](https://convai.com/privacy-policy) and
 [Terms of Service](https://convai.com/tos) before connecting your account.
 Use the [Convai Developer Forum](https://forum.convai.com) for support.
 
-## Develop
+## Contribute
 
-```bash
-python3 scripts/build.py && python3 scripts/validate.py
-python3 -m unittest discover -s tests
-claude plugin validate packages/claude --strict && claude plugin validate .
-agy plugin validate --strict packages/antigravity   # needs the Antigravity CLI; not run in CI
-```
-
-Build local archives with `python3 scripts/build.py --zip`. Building an archive
-does not publish a directory listing or change a hosted MCP deployment.
-See [CHANGELOG.md](CHANGELOG.md) for package changes. Release coordination and
-non-production verification are maintained separately from these public instructions.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains where changes go, how to add a skill, which checks to run
+and how releases work. See [CHANGELOG.md](CHANGELOG.md) for package changes.

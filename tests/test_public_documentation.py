@@ -51,6 +51,12 @@ class PublicDocumentationTests(unittest.TestCase):
                     public_documentation_errors(text),
                 )
 
+    def test_errors_name_the_document(self):
+        self.assertEqual(
+            public_documentation_errors("CORE-1234", "CONTRIBUTING.md"),
+            ["CONTRIBUTING.md: references internal operational information"],
+        )
+
     def test_credential_material_is_rejected_without_echoing_it(self):
         for text in (
             "cvpat_" + "0" * 12,

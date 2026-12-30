@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "convai-agent-authoring",
-  "version": "0.3.0",
+  "name": "convai-character-authoring",
+  "version": "0.4.0",
   "description": "Create, edit, review and release Convai agents.",
   "author": {
     "name": "Convai",
@@ -19,7 +19,7 @@
   "extensions": {
     "com.openai": {
       "interface": {
-        "displayName": "Convai Agent Authoring",
+        "displayName": "Convai",
         "shortDescription": "Build and manage Convai agents",
         "longDescription": "Author and manage conversational agents for general-audience games and virtual worlds on Convai. Other capabilities require their applicable account or Workspace permissions. Sign in with your Convai account to inspect agents, create and edit backstories, voices, languages and narratives, compare drafts and released versions, release or roll back versions, and connect existing knowledge documents. You can also manage stored function definitions and inspect agent conversation history when requested. The skills require confirmation before writes. Connected capabilities may affect later agent conversations. The plugin does not upload knowledge documents or execute function code. Hosted OAuth does not support knowledge-library discovery; linking existing knowledge requires a known authorized document ID. Workspace operations depend on the connected tools’ advertised Workspace support and account permissions; keep the selected Workspace on every supported call. Version operations report selectors and promotion state; runtime behavior depends on the selector used by the integration.",
         "developerName": "Convai",
@@ -42,7 +42,7 @@
         "composerIcon": "./assets/composer-icon.png"
       },
       "publication": {
-        "release_notes": "Create and manage Convai agents, inspect their settings and narratives, compare drafts with saved versions, and connect existing knowledge documents. Includes Workspace-aware authoring and confirmation before changes.",
+        "release_notes": "The plugin is now called Convai. Create and manage Convai agents, inspect their settings and narratives, compare drafts with saved versions, and connect existing knowledge documents. Includes Workspace-aware authoring and confirmation before changes.",
         "countries": []
       }
     }

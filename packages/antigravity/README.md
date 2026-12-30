@@ -1,4 +1,4 @@
-# Convai Agent Authoring
+# Convai
 
 Create, edit, review and release [Convai](https://convai.com) conversational agents from Antigravity. Ask the agent to list your Convai agents, write or generate a backstory, pick a voice and language, design narrative sections and triggers, connect existing knowledge documents, and compare or release agent versions.
 
